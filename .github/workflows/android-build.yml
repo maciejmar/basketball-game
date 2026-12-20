@@ -32,6 +32,11 @@ jobs:
         run: |
           npm ci
           npm run build -- --configuration=production
+      - name: Run game tests in headless Chrome
+        run: |
+          printf '#!/bin/sh\nexec google-chrome --no-sandbox --disable-dev-shm-usage "$@"\n' > "$RUNNER_TEMP/chrome-headless"
+          chmod +x "$RUNNER_TEMP/chrome-headless"
+          CHROME_BIN="$RUNNER_TEMP/chrome-headless" npm test -- --watch=false --browsers=ChromeHeadless
       - name: Sync Android project
         run: npx cap sync android
       - name: Build unsigned AAB for preflight only

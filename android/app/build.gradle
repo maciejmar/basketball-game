@@ -11,6 +11,7 @@ if (signingEnvFile.exists()) {
     signingEnvFile.withInputStream { signingEnv.load(it) }
 }
 def encodedStore = signingEnv.getProperty('BASKETBALL_KEYSTORE_BASE64')?.trim()
+def releaseValue = { key -> System.getenv(key) ?: releaseSigningProperties.getProperty(key) }
 def privateStoreFile = null
 if (encodedStore) {
     privateStoreFile = rootProject.file('.gradle/release-signing/basketball-keystore.jks')
@@ -21,8 +22,8 @@ def hasReleaseSigning = [
     'MYAPP_RELEASE_STORE_PASSWORD',
     'MYAPP_RELEASE_KEY_ALIAS',
     'MYAPP_RELEASE_KEY_PASSWORD'
-].every { releaseSigningProperties.getProperty(it) } &&
-    (privateStoreFile != null || releaseSigningProperties.getProperty('MYAPP_RELEASE_STORE_FILE'))
+].every { releaseValue(it) } &&
+    (privateStoreFile != null || releaseValue('MYAPP_RELEASE_STORE_FILE'))
 
 android {
     namespace "com.basketballshots.app"
@@ -46,10 +47,10 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             release {
-                storeFile privateStoreFile ?: rootProject.file(releaseSigningProperties.getProperty('MYAPP_RELEASE_STORE_FILE'))
-                storePassword releaseSigningProperties.getProperty('MYAPP_RELEASE_STORE_PASSWORD')
-                keyAlias releaseSigningProperties.getProperty('MYAPP_RELEASE_KEY_ALIAS')
-                keyPassword releaseSigningProperties.getProperty('MYAPP_RELEASE_KEY_PASSWORD')
+                storeFile privateStoreFile ?: rootProject.file(releaseValue('MYAPP_RELEASE_STORE_FILE'))
+                storePassword releaseValue('MYAPP_RELEASE_STORE_PASSWORD')
+                keyAlias releaseValue('MYAPP_RELEASE_KEY_ALIAS')
+                keyPassword releaseValue('MYAPP_RELEASE_KEY_PASSWORD')
             }
         }
     }
