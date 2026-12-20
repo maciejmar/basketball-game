@@ -2,7 +2,7 @@ name: Publish Basketball Shots 116 to Google Play production
 
 on:
   push:
-    tags: [play-production-v116]
+    tags: [play-production-v116, 'play-production-v116-retry-*']
 
 permissions:
   contents: read
