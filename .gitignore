@@ -29,6 +29,9 @@ yarn-error.log
 .history/*
 
 # Miscellaneous
+/.env
+*.jks
+*.keystore
 /.angular/cache
 .sass-cache/
 /connect.lock

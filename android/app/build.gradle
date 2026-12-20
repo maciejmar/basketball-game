@@ -5,12 +5,24 @@ def localPropertiesFile = rootProject.file('local.properties')
 if (localPropertiesFile.exists()) {
     localPropertiesFile.withInputStream { releaseSigningProperties.load(it) }
 }
+def signingEnv = new java.util.Properties()
+def signingEnvFile = rootProject.file('../.env')
+if (signingEnvFile.exists()) {
+    signingEnvFile.withInputStream { signingEnv.load(it) }
+}
+def encodedStore = signingEnv.getProperty('BASKETBALL_KEYSTORE_BASE64')?.trim()
+def privateStoreFile = null
+if (encodedStore) {
+    privateStoreFile = rootProject.file('.gradle/release-signing/basketball-keystore.jks')
+    privateStoreFile.parentFile.mkdirs()
+    privateStoreFile.bytes = java.util.Base64.getDecoder().decode(encodedStore)
+}
 def hasReleaseSigning = [
-    'MYAPP_RELEASE_STORE_FILE',
     'MYAPP_RELEASE_STORE_PASSWORD',
     'MYAPP_RELEASE_KEY_ALIAS',
     'MYAPP_RELEASE_KEY_PASSWORD'
-].every { releaseSigningProperties.getProperty(it) }
+].every { releaseSigningProperties.getProperty(it) } &&
+    (privateStoreFile != null || releaseSigningProperties.getProperty('MYAPP_RELEASE_STORE_FILE'))
 
 android {
     namespace "com.basketballshots.app"
@@ -19,8 +31,8 @@ android {
         applicationId "com.basketballshots.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 115
-        versionName "115"
+        versionCode 116
+        versionName "116"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -34,7 +46,7 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             release {
-                storeFile rootProject.file(releaseSigningProperties.getProperty('MYAPP_RELEASE_STORE_FILE'))
+                storeFile privateStoreFile ?: rootProject.file(releaseSigningProperties.getProperty('MYAPP_RELEASE_STORE_FILE'))
                 storePassword releaseSigningProperties.getProperty('MYAPP_RELEASE_STORE_PASSWORD')
                 keyAlias releaseSigningProperties.getProperty('MYAPP_RELEASE_KEY_ALIAS')
                 keyPassword releaseSigningProperties.getProperty('MYAPP_RELEASE_KEY_PASSWORD')

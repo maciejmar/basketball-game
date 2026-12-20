@@ -2,6 +2,18 @@
 
 # Zmiany w kodzie frontu → npm run build → npx cap copy android → (Android Studio) Sync + Build AAB.
 
+## Podpisywanie wydania Android
+
+Niezatwierdzany w Git plik `.env` w katalogu głównym zawiera
+`BASKETBALL_KEYSTORE_BASE64` — zapis Base64 oryginalnego klucza JKS.
+Gradle odtwarza ten sam klucz w ignorowanym katalogu
+`android/.gradle/release-signing/`. Hasło magazynu, alias i hasło klucza
+pozostają w lokalnym `android/local.properties` pod nazwami
+`MYAPP_RELEASE_STORE_PASSWORD`, `MYAPP_RELEASE_KEY_ALIAS` i
+`MYAPP_RELEASE_KEY_PASSWORD`. Bez tych wartości wydanie nie będzie podpisane.
+Jeśli `.env` nie istnieje, nadal działa dotychczasowa ścieżka
+`MYAPP_RELEASE_STORE_FILE` w `android/local.properties`.
+
 This project was generated with [Angular CLI](https://github.com/angular/angular-cli) version 17.3.0.
 
 ## Development server

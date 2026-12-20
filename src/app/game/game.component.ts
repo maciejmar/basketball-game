@@ -89,6 +89,17 @@ export class GameComponent implements OnInit, OnDestroy {
   public showTooltips: boolean = false;
   private shotTimer: any = null;
   private shotDuration = 5000; // 5 seconds in milliseconds
+  public shotClockSeconds = 15;
+  private shotClockTimer: ReturnType<typeof setTimeout> | null = null;
+  private shotClockDeadline = 0;
+  private turnStartedAt = 0;
+  private turnSequence = 0;
+  private defenderJumpUntil = 0;
+  private shotBlocked = false;
+  private defenderImages: { [key: string]: HTMLImageElement | null } = {
+    idle: null,
+    jump: null,
+  };
   private ballHasBeenInMotion = false;
   private readonly audioInitHandler = () => this.initializeAudio();
   private readonly idleDribbleFloorOffset = 8;
@@ -155,6 +166,7 @@ export class GameComponent implements OnInit, OnDestroy {
         this.resizeCanvas();
         await this.sqliteService.initializeDatabase(); // Initialize DB
         await this.loadTeams(); // Load teams after context is set
+        this.startShotClock();
         this.initializeImagesAndSounds();
         this.initializeEventListeners();
         this.lastTimestamp = performance.now();
@@ -167,6 +179,7 @@ export class GameComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.clearShotClock();
     if (this.shotTimer) {
       clearTimeout(this.shotTimer);
       this.shotTimer = null;
@@ -251,6 +264,11 @@ export class GameComponent implements OnInit, OnDestroy {
     this.playerImages['player_4'] = new Image();
     this.playerImages['player_4'].src = 'assets/player_4.png';
 
+    this.defenderImages['idle'] = new Image();
+    this.defenderImages['idle']!.src = 'assets/defender_idle.png';
+    this.defenderImages['jump'] = new Image();
+    this.defenderImages['jump']!.src = 'assets/defender_jump.png';
+
     this.backgroundImage = new Image();
     this.backgroundImage.src = 'assets/background-basketball.png';
 
@@ -267,6 +285,8 @@ export class GameComponent implements OnInit, OnDestroy {
       this.playerImages['player_2'],
       this.playerImages['player_3'],
       this.playerImages['player_4'],
+      this.defenderImages['idle'],
+      this.defenderImages['jump'],
       this.infoIconImage,
       this.backgroundImage
     ];
@@ -347,7 +367,7 @@ setAudioVolume(volume: number) {
     }
 
     if (event.code === 'Space') {
-      if (this.shotInProgress) {
+      if (this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
         console.log('Cannot shoot again during the same turn.');
         return;
       }
@@ -366,7 +386,7 @@ setAudioVolume(volume: number) {
   @HostListener('window:keyup', ['$event'])
   keyUp(event: KeyboardEvent) {
     if (event.code === 'Space') {
-      if (this.shotInProgress) {
+      if (!this.charging || this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
         console.log('Cannot shoot again during the same turn.');
         return;
       }  
@@ -378,11 +398,9 @@ setAudioVolume(volume: number) {
       }
       else console.log('Error! No swoosh sound loaded!');
       this.playerState = 'player_3';
+      const turn = this.turnSequence;
       setTimeout(() => {
-        this.playerState = 'player_4';
-        if (this.playWithComputer && this.currentTeam === 2) {
-          setTimeout(() => this.computerShoots(), 1000); // delay before computer shoots
-        }
+        if (turn === this.turnSequence) this.playerState = 'player_4';
       }, 1000);
     }
     if (event.code === 'ArrowUp') {
@@ -486,6 +504,60 @@ onCanvasClick(event: MouseEvent) {
       }
     }, this.shotDuration);
   }
+  private clearShotClock() {
+    if (this.shotClockTimer !== null) clearTimeout(this.shotClockTimer);
+    this.shotClockTimer = null;
+    this.shotClockDeadline = 0;
+  }
+
+  private startShotClock() {
+    this.clearShotClock();
+    if (this.showMatchEnd) return;
+    this.turnStartedAt = Date.now();
+    this.shotClockDeadline = this.turnStartedAt + 15000;
+    const turn = this.turnSequence;
+    this.shotClockTimer = setTimeout(() => {
+      if (turn !== this.turnSequence || this.shotInProgress || this.showMatchEnd) return;
+      this.charging = false;
+      this.chargePower = 0;
+      this.playerState = 'player_4';
+      this.nextTurn(true);
+    }, 15000);
+  }
+  private isDefenderJumping(now = Date.now()): boolean {
+    const phase = (now - this.turnStartedAt) % 2800;
+    return now < this.defenderJumpUntil || (phase >= 1100 && phase < 1750);
+  }
+
+  private drawDefender(canvasHeight: number) {
+    if (!this.ctx) return;
+    const jumping = this.isDefenderJumping();
+    const image = this.defenderImages[jumping ? 'jump' : 'idle'];
+    if (!image?.complete || !image.naturalWidth) return;
+    const phase = (Date.now() - this.turnStartedAt - 1100) / 650;
+    const lift = jumping ? 35 + 22 * Math.max(0, Math.sin(Math.PI * phase)) : 0;
+    const width = image.width * 0.7;
+    const height = image.height * 0.7;
+    this.ctx.drawImage(image, 140, canvasHeight - 10 - height - lift, width, height);
+  }
+
+  private checkDefenderBlock() {
+    if (!this.shotInProgress || this.shotBlocked || this.ballScored ||
+        !this.isDefenderJumping() || this.ball.velX <= 0) return;
+    const height = this.gameCanvas.nativeElement.height;
+    if (this.ball.x + this.ball.radius < 150 || this.ball.x - this.ball.radius > 230 ||
+        this.ball.y < height - 390 || this.ball.y > height - 180) return;
+
+    this.shotBlocked = true;
+    this.ball.velX = -4;
+    this.ball.velY = -4;
+    if (this.shotTimer) clearTimeout(this.shotTimer);
+    this.shotTimer = null;
+    const turn = this.turnSequence;
+    setTimeout(() => {
+      if (turn === this.turnSequence && this.shotBlocked) this.nextTurn(true);
+    }, 400);
+  }
   private endShotDueToTimeout() {
     // Stop the ball's movement
     this.ball.velX = 0;
@@ -496,35 +568,28 @@ onCanvasClick(event: MouseEvent) {
     this.resetPending = false;
 
     // Proceed to the next turn
-    this.nextTurn();
-
-    // Optionally, provide feedback to the player
-    this.displayTimeoutMessage();
+    this.nextTurn(true);
   }
 
-  private displayTimeoutMessage() {
-    this.displayScoreText = true;
-    this.pointsScored = this.pointsScored; // No points scored due to timeout
-
-    setTimeout(() => {
-      this.displayScoreText = false;
-    }, 1500);
-  }
-  
   shoot() {
-    this.pointsScored = 0;
-    this.startShotTimer();
-
-    if (this.shotInProgress) {
+    if (this.shotInProgress || this.showMatchEnd) {
       console.log('Cannot shoot again during the same turn.');
       return;
     }
+    if (this.shotClockDeadline && Date.now() >= this.shotClockDeadline) {
+      this.nextTurn(true);
+      return;
+    }
+    this.clearShotClock();
+    this.pointsScored = 0;
+    this.startShotTimer();
     this.ball.velX = this.chargePower * Math.cos(this.angle * Math.PI / 180);
     this.ball.velY = -this.chargePower * Math.sin(this.angle * Math.PI / 180);
     this.ballScored = false;
     this.chargePower = 0;
     this.ballExitedTop = false;
     this.shotInProgress = true; // Mark the shot as beeing in progress
+    this.shotBlocked = false;
     this.xPositionUnchangedStartTime = null;
   }
 
@@ -563,6 +628,8 @@ onCanvasClick(event: MouseEvent) {
           this.addPoints(2);
         }
         this.ballScored = true;
+        if (this.shotTimer) clearTimeout(this.shotTimer);
+        this.shotTimer = null;
         if (this.scoreSound) {
           this.playSound(this.scoreSound);
         }
@@ -574,14 +641,10 @@ onCanvasClick(event: MouseEvent) {
         this.ball.velY = 0;
         this.startShaking();
         this.startFlashingScore();
+        const turn = this.turnSequence;
         setTimeout(() => {
-          this.ball.velY = this.gravity;
-          this.shotInProgress = false; // Reset the shot in progress flag
-          console.log('shotCount before nextTurn = ', this.shotCount);
-          console.log('Shot ended after scoring');
-          if(this.shotCount > 20)this.nextTurn();
-          else return;
-        }, 3000); // Ensure 3 seconds delay before resetting
+          if (turn === this.turnSequence) this.nextTurn(true);
+        }, 1500);
       }
     }
     this.ballHasBeenInMotion = false;
@@ -590,9 +653,12 @@ onCanvasClick(event: MouseEvent) {
   startShaking() {
     this.shaking = true;
     this.shakeStartTime = performance.now();
+    const turn = this.turnSequence;
     setTimeout(() => {
-      this.shaking = false;
-      this.ball.velY = 0.02;
+      if (turn === this.turnSequence) {
+        this.shaking = false;
+        this.ball.velY = 0.02;
+      }
     }, this.shakeDuration);
   }
 
@@ -685,45 +751,38 @@ onCanvasClick(event: MouseEvent) {
     }
   }
 
-  nextTurn() {
-
-     // Clear the shot timer
-     if (this.shotTimer) {
+  nextTurn(force = false) {
+    if (!force && this.ball.x === this.initialBallPosition.x) return;
+    this.turnSequence++;
+    this.clearShotClock();
+    if (this.shotTimer) {
       clearTimeout(this.shotTimer);
       this.shotTimer = null;
     }
-    if (this.ball.x != this.initialBallPosition.x) {
-      this.shotCount += 1;
-      console.log('shotCount in nextTurn : ' + this.shotCount)
-
-      if (this.shotCount >= 20) {
-        console.log('RESETING');
-        console.log('nextTurn players points checking at the end ', this.team1Players);
-        console.log('nextTurn players points checking at the end ', this.team2Players);
-        const p = this.team2Players[this.currentPlayerIndex]; if (p) p.shots = (p.shots ?? 0) + 1;
-        this.showMatchEnd = true;
-        return;
-      }
-
-      this.resetBallForNextShot();
-      this.resetAngle();
-      if (this.currentTeam === 1) {
-        this.currentTeam = 2;
-        if (this.playWithComputer) {
-          setTimeout(() => this.computerShoots(), 1000); // Add delay before computer shoots
-        }
-      } else {
-        this.currentTeam = 1;
-        this.currentPlayerIndex = (this.currentPlayerIndex + 1) % 5;
-      }
+    this.shotCount += 1;
+    if (this.shotCount >= 20) {
+      const player = this.currentTeam === 1 ? this.team1Players[this.currentPlayerIndex] : this.team2Players[this.currentPlayerIndex];
+      if (player) player.shots = (player.shots ?? 0) + 1;
+      this.showMatchEnd = true;
+      this.shotInProgress = false;
+      return;
     }
-      // Log the current state after next turn
-      console.log('Current state after next turn:', {
-        team1Players: this.team1Players,
-        team2Players: this.team2Players,
-        team1Points: this.team1Points,
-        team2Points: this.team2Points
-      });
+
+    this.resetBallForNextShot(force);
+    this.resetAngle();
+    if (this.currentTeam === 1) {
+      this.currentTeam = 2;
+      if (this.playWithComputer) {
+        const turn = this.turnSequence;
+        setTimeout(() => {
+          if (turn === this.turnSequence && !this.shotInProgress) this.computerShoots();
+        }, 1000);
+      }
+    } else {
+      this.currentTeam = 1;
+      this.currentPlayerIndex = (this.currentPlayerIndex + 1) % 5;
+    }
+    this.startShotClock();
   }
 
   addPoints(points: number) {
@@ -755,7 +814,7 @@ onCanvasClick(event: MouseEvent) {
     });
   }
 
-  resetBallForNextShot() {
+  resetBallForNextShot(force = false) {
     console.log('Resetting ball position for next shot');
     const currentPlayer = this.currentTeam === 1 ? this.team1Players[this.currentPlayerIndex] : this.team2Players[this.currentPlayerIndex];
     
@@ -767,7 +826,7 @@ onCanvasClick(event: MouseEvent) {
     const team2PlayersCopy = JSON.parse(JSON.stringify(this.team2Players));
     console.log('improved current turns Players in resetBallForNextShot is ', team1PlayersCopy[this.currentPlayerIndex], team2PlayersCopy[this.currentPlayerIndex]);
     console.log('----');
-    if (this.ball.x != this.initialBallPosition.x) {
+    if (force || this.ball.x != this.initialBallPosition.x) {
       if(currentPlayer?.shots != null) currentPlayer.shots += 1;
       else console.log('no current player - error!');
     }
@@ -780,6 +839,9 @@ onCanvasClick(event: MouseEvent) {
     this.flashing = false;
     this.resetPending = false;
     this.shotInProgress = false; // Reset the shot in progress flag
+    this.charging = false;
+    this.shotBlocked = false;
+    this.startShotClock();
   }
 
   resetAngle() {
@@ -986,7 +1048,7 @@ onCanvasClick(event: MouseEvent) {
     }
   
     // Check if the ball's horizontal velocity is near zero
-    if (this.shotInProgress) {
+    if (this.shotInProgress && !this.shotBlocked) {
       const currentTime = performance.now();
       // Start checking only after the ball has been in motion for a short time
       if (this.ballHasBeenInMotion) {
@@ -1039,7 +1101,8 @@ onCanvasClick(event: MouseEvent) {
       this.nextTurn();
     }
 
-    this.checkBasket();
+    this.checkDefenderBlock();
+    if (!this.shotBlocked) this.checkBasket();
     this.checkCollisionWithRim();
 
     this.ctx.clearRect(0, 0, canvasWidth, canvasHeight);
@@ -1081,6 +1144,7 @@ onCanvasClick(event: MouseEvent) {
       const idlePose = this.getIdlePlayerPose(canvasHeight, timestamp, playerWidth, playerHeight);
       this.ctx.drawImage(playerImage, idlePose.x, idlePose.y, idlePose.width, idlePose.height);
     }
+    this.drawDefender(canvasHeight);
 
     if (!renderIdleBallBehindPlayer) {
       this.drawBall();
@@ -1104,6 +1168,19 @@ onCanvasClick(event: MouseEvent) {
 
     this.ctx.fillStyle = 'green';
     this.ctx.fillRect(1200, canvasHeight - this.chargePower * 20 - 50, 20, this.chargePower * 20);
+    this.shotClockSeconds = this.shotClockDeadline
+      ? Math.max(0, Math.ceil((this.shotClockDeadline - Date.now()) / 1000)) : 0;
+    if (!this.showMatchEnd) {
+      const clockLabel = this.shotBlocked ? 'BLOCKED!' : this.shotInProgress
+        ? 'BALL IN FLIGHT' : `SHOT CLOCK  ${this.shotClockSeconds}s`;
+      this.ctx.font = 'bold 32px Acme';
+      this.ctx.lineWidth = 5;
+      this.ctx.textAlign = 'center';
+      this.ctx.strokeStyle = '#111';
+      this.ctx.strokeText(clockLabel, canvasWidth / 2, 105);
+      this.ctx.fillStyle = '#fff';
+      this.ctx.fillText(clockLabel, canvasWidth / 2, 105);
+    }
     this.ctx.save();
     const canvas5procent = canvasWidth*0.02;
     this.ctx.font = `bold ${canvas5procent}px Acme`;
@@ -1235,7 +1312,7 @@ onCanvasClick(event: MouseEvent) {
       event.preventDefault();
     }
      // Prevent starting a new shot if one is already in progress
-    if (this.shotInProgress) {
+    if (this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
       console.log('Cannot shoot again during the same turn.');
       return;
     }
@@ -1251,7 +1328,7 @@ onCanvasClick(event: MouseEvent) {
     if (event) {
       event.preventDefault();
     }
-    if (this.shotInProgress) {
+    if (!this.charging || this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
       console.log('Cannot shoot again during the same turn.');
       return;
     }  
@@ -1261,14 +1338,11 @@ onCanvasClick(event: MouseEvent) {
       this.playSound(this.swooshSound);
     }
     this.playerState = 'player_3';
+    const turn = this.turnSequence;
     setTimeout(() => {
-      this.playerState = 'player_4';
-      if (this.playWithComputer && this.currentTeam === 2) {
-        setTimeout(() => this.computerShoots(), 1000); // Add delay before computer shoots
-      }
+      if (turn === this.turnSequence) this.playerState = 'player_4';
     }, 1000);
   }
-
   startAngleCharge(event?: TouchEvent) {
     if (event) {
       event.preventDefault();
@@ -1432,6 +1506,8 @@ onCanvasClick(event: MouseEvent) {
   }
 
   private computerShoots() {
+    if (this.currentTeam !== 2 || this.shotInProgress || this.showMatchEnd) return;
+    const turn = this.turnSequence;
     const difficultyParams = {
       easy: { minPower: 0.2, maxPower: 1.0, minAngle: 45, maxAngle: 85 },
       medium: { minPower: 0.5, maxPower: 0.9, minAngle: 55, maxAngle: 85 },
@@ -1446,16 +1522,14 @@ onCanvasClick(event: MouseEvent) {
     this.angle = randomAngle;
 
     setTimeout(() => {
+      if (turn !== this.turnSequence || this.currentTeam !== 2 || this.shotInProgress) return;
       this.shoot();
       if (this.swooshSound) {
         this.playSound(this.swooshSound);
       }
       this.playerState = 'player_3';
       setTimeout(() => {
-        this.playerState = 'player_4';
-        if (this.currentTeam === 1) {
-          setTimeout(() => this.nextTurn(), 1000); // Add delay before switching to next turn
-        }
+        if (turn === this.turnSequence) this.playerState = 'player_4';
       }, 1000);
     }, 1000); // Add delay to simulate computer's shot preparation
   }
