@@ -1,9 +1,11 @@
+import contextlib
+import io
 import unittest
 from unittest import mock
 from types import SimpleNamespace
 import sys
 
-from play_release import publish, validate_version
+from scripts.play_release import publish, validate_version
 
 
 class VersionPreflightTests(unittest.TestCase):
@@ -40,8 +42,9 @@ class PublishingTests(unittest.TestCase):
 
     def test_publishes_to_production_and_reads_back_completed_code(self):
         api = self.publisher()
-        with mock.patch.dict(sys.modules, {'googleapiclient.http': SimpleNamespace(MediaFileUpload=lambda *a, **k: object())}):
-            publish(api, 'signed.aab')
+        with contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.dict(sys.modules, {'googleapiclient.http': SimpleNamespace(MediaFileUpload=lambda *a, **k: object())}):
+                publish(api, 'signed.aab')
         api.edits().tracks().update.assert_called_once()
         self.assertEqual(api.edits().tracks().update.call_args.kwargs['track'], 'production')
         api.edits().commit.assert_called_once()

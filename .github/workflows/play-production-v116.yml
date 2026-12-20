@@ -36,6 +36,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Test Play release safety checks
+        run: python3 -m unittest discover -s scripts -p 'test_play_release.py' -v
       - name: Require production credentials and version 116
         run: |
           python3 - <<'PY'
