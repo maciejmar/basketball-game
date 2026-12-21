@@ -1,0 +1,93 @@
+name: Preflight Basketball Shots 116 release (no upload)
+
+on:
+  push:
+    tags: ['play-preflight-v116-*']
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    environment: play-release
+    timeout-minutes: 60
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      MYAPP_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      MYAPP_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      MYAPP_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test release safety checks
+        run: python3 -m unittest discover -s scripts -p 'test_play_release.py' -v
+      - name: Check credentials and prepare private signing file
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          required = ('ANDROID_KEYSTORE_BASE64', 'MYAPP_RELEASE_STORE_PASSWORD',
+                      'MYAPP_RELEASE_KEY_ALIAS', 'MYAPP_RELEASE_KEY_PASSWORD',
+                      'PLAY_SERVICE_ACCOUNT_JSON')
+          absent = [name for name in required if not os.environ.get(name)]
+          if absent:
+              raise SystemExit('Missing play-release environment secrets: ' + ', '.join(absent))
+          gradle = pathlib.Path('android/app/build.gradle').read_text()
+          if not re.search(r'\bversionCode\s+116\b', gradle):
+              raise SystemExit('Expected versionCode 116')
+          signing_env = pathlib.Path('.env')
+          signing_env.write_text('BASKETBALL_KEYSTORE_BASE64=' + os.environ['ANDROID_KEYSTORE_BASE64'] + '\n')
+          signing_env.chmod(0o600)
+          print('Credentials present; versionCode 116 confirmed.')
+          PY
+      - name: Check Google Play access and unused version code (no upload)
+        run: |
+          python3 -m pip install 'google-api-python-client>=2,<3' 'google-auth>=2,<3'
+          python3 scripts/play_release.py preflight
+      - name: Install Android SDK 36
+        run: |
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build web app and synchronize Android
+        run: |
+          npm ci
+          npm run build -- --configuration=production
+          npx cap sync android
+      - name: Run game tests in headless Chrome
+        run: |
+          printf '#!/bin/sh\nexec google-chrome --no-sandbox --disable-dev-shm-usage "$@"\n' > "$RUNNER_TEMP/chrome-headless"
+          chmod +x "$RUNNER_TEMP/chrome-headless"
+          CHROME_BIN="$RUNNER_TEMP/chrome-headless" npm test -- --watch=false --browsers=ChromeHeadless
+      - name: Build and verify signed version 116 AAB (no upload)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon
+          jarsigner -verify -verbose app/build/outputs/bundle/release/app-release.aab | grep -F 'jar verified.'
+      - name: Verify packaged gameplay artwork
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          path = 'android/app/build/outputs/bundle/release/app-release.aab'
+          with zipfile.ZipFile(path) as bundle:
+              for name in ('base/assets/public/assets/defender_idle.png',
+                           'base/assets/public/assets/defender_jump.png'):
+                  if name not in bundle.namelist():
+                      raise SystemExit('Missing gameplay asset: ' + name)
+          print('Signed bundle includes defender artwork. No upload performed.')
+          PY
