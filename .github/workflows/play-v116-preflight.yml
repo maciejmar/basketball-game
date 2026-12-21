@@ -57,7 +57,18 @@ jobs:
       - name: Check Google Play access and unused version code (no upload)
         run: |
           python3 -m pip install 'google-api-python-client>=2,<3' 'google-auth>=2,<3'
-          python3 scripts/play_release.py preflight
+          python3 - <<'PY'
+          import sys
+          from scripts.play_release import main
+          try:
+              sys.argv = ['play_release.py', 'preflight']
+              main()
+          except Exception as error:
+              status = getattr(getattr(error, 'resp', None), 'status', None)
+              detail = f' HTTP {status}' if isinstance(status, int) else ''
+              print(f'::error::Play preflight: {type(error).__name__}{detail}', flush=True)
+              raise SystemExit(1)
+          PY
       - name: Install Android SDK 36
         run: |
           sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
