@@ -99,6 +99,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import json
+          import os
           import re
           import sys
           from scripts.play_release import main
@@ -113,10 +114,22 @@ jobs:
                   reason = payload.get('error', {}).get('errors', [{}])[0].get('reason', '')
                   if not reason:
                       reason = payload.get('error', {}).get('details', [{}])[0].get('reason', '')
+                  message = payload.get('error', {}).get('message', '')
               except (ValueError, KeyError, IndexError, TypeError):
                   reason = ''
+                  message = ''
               if re.fullmatch(r'[A-Za-z_]{1,60}', reason):
                   detail += f' reason={reason}'
+              for name in ('ANDROID_KEYSTORE_BASE64', 'MYAPP_RELEASE_STORE_PASSWORD',
+                           'MYAPP_RELEASE_KEY_ALIAS', 'MYAPP_RELEASE_KEY_PASSWORD',
+                           'PLAY_SERVICE_ACCOUNT_JSON'):
+                  secret = os.environ.get(name, '')
+                  if secret:
+                      message = message.replace(secret, '[redacted]')
+              message = re.sub(r'https?://\S+|[\w.+-]+@[\w.-]+|[A-Za-z0-9+/=]{32,}', '[redacted]', message)
+              message = re.sub(r'[^A-Za-z0-9 .,:;_()/+-]', ' ', message).strip()[:300]
               print(f'::error::Play publish failed: {type(error).__name__}{detail}', flush=True)
+              if message:
+                  print(f'::error::Play API message (redacted): {message}', flush=True)
               raise SystemExit(1)
           PY
