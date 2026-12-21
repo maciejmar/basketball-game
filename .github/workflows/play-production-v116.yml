@@ -37,7 +37,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test Play release safety checks
-        run: python3 -m unittest discover -s scripts -p 'test_play_release.py' -v
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
       - name: Require production credentials and version 116
         run: |
           python3 - <<'PY'
@@ -83,6 +83,8 @@ jobs:
           chmod +x gradlew
           ./gradlew bundleRelease --no-daemon
           jarsigner -verify -verbose app/build/outputs/bundle/release/app-release.aab | grep -F 'jar verified.'
+      - name: Match AAB signer to the registered Play upload key
+        run: python3 scripts/check_upload_cert.py android/app/build/outputs/bundle/release/app-release.aab
       - name: Confirm gameplay artwork is in the signed AAB
         run: |
           python3 - <<'PY'

@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Test release safety checks
-        run: python3 -m unittest discover -s scripts -p 'test_play_release.py' -v
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
       - name: Check credentials and prepare private signing file
         run: |
           python3 - <<'PY'
@@ -119,6 +119,8 @@ jobs:
             exit 1
           fi
           jarsigner -verify -verbose app/build/outputs/bundle/release/app-release.aab | grep -F 'jar verified.'
+      - name: Match AAB signer to the registered Play upload key
+        run: python3 scripts/check_upload_cert.py android/app/build/outputs/bundle/release/app-release.aab
       - name: Verify packaged gameplay artwork
         run: |
           python3 - <<'PY'
