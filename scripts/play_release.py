@@ -40,18 +40,21 @@ def inventory(api):
 def publish(api, bundle):
     from googleapiclient.http import MediaFileUpload
 
+    print('::notice::Play publish phase: create edit', flush=True)
     edit = api.edits().insert(packageName=PACKAGE, body={}).execute()
     edit_id = edit['id']
     committed = False
     try:
         tracks = api.edits().tracks().list(packageName=PACKAGE, editId=edit_id).execute().get('tracks', [])
         validate_version(tracks, VERSION)
+        print('::notice::Play publish phase: upload bundle', flush=True)
         uploaded = api.edits().bundles().upload(
             packageName=PACKAGE, editId=edit_id,
             media_body=MediaFileUpload(str(bundle), mimetype='application/octet-stream', resumable=True),
         ).execute()
         if int(uploaded['versionCode']) != VERSION:
             raise ValueError(f'Uploaded bundle has versionCode {uploaded["versionCode"]}, expected {VERSION}')
+        print('::notice::Play publish phase: update production track', flush=True)
         api.edits().tracks().update(
             packageName=PACKAGE, editId=edit_id, track='production',
             body={'track': 'production', 'releases': [{
@@ -59,12 +62,14 @@ def publish(api, bundle):
                 'releaseNotes': [{'language': 'pl-PL', 'text': 'Nowy obrońca i 15 sekund na każdy rzut.'}],
             }]},
         ).execute()
+        print('::notice::Play publish phase: commit edit', flush=True)
         api.edits().commit(packageName=PACKAGE, editId=edit_id).execute()
         committed = True
     finally:
         if not committed:
             api.edits().delete(packageName=PACKAGE, editId=edit_id).execute()
 
+    print('::notice::Play publish phase: read back production track', flush=True)
     check = api.edits().insert(packageName=PACKAGE, body={}).execute()
     check_id = check['id']
     try:
