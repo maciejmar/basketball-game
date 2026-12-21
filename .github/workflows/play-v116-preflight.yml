@@ -99,7 +99,25 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew bundleRelease --no-daemon
+          if ! ./gradlew bundleRelease --no-daemon > "$RUNNER_TEMP/gradle-bundle.log" 2>&1; then
+            python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          log = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'gradle-bundle.log').read_text(errors='replace')
+          causes = (
+              (r'(?i)keystore password was incorrect|keystore was tampered with|password verification failed', 'keystore password mismatch'),
+              (r'(?i)cannot recover key|failed to decrypt safe contents', 'key password mismatch'),
+              (r'(?i)no key with alias|no key found for alias|alias .* does not exist', 'key alias not found'),
+              (r'(?i)illegal base64 character|invalid base64', 'keystore Base64 invalid'),
+              (r'(?i)failed to read key', 'keystore key cannot be read (check alias and key password)'),
+              (r'(?i)validateSigningRelease|signingConfig', 'signing configuration invalid'),
+          )
+          category = next((name for pattern, name in causes if re.search(pattern, log)), 'unclassified Gradle failure')
+          print(f'::error::Signed AAB build failed: {category}. Review private Actions logs for details.')
+          PY
+            exit 1
+          fi
           jarsigner -verify -verbose app/build/outputs/bundle/release/app-release.aab | grep -F 'jar verified.'
       - name: Verify packaged gameplay artwork
         run: |
