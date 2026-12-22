@@ -60,6 +60,13 @@ class Release117ConfigurationTests(unittest.TestCase):
         self.assertIn('scripts/report_game_test_failure.py', unsigned)
         self.assertIn('karma-test.log', unsigned)
 
+    def test_signed_workflows_report_only_sanitized_game_test_failures(self):
+        for name in ('play-v117-preflight.yml', 'play-production-v117.yml'):
+            with self.subTest(workflow=name):
+                workflow = (WORKFLOWS / name).read_text()
+                self.assertIn('scripts/report_game_test_failure.py', workflow)
+                self.assertIn('karma-test.log', workflow)
+
 
 if __name__ == '__main__':
     unittest.main()

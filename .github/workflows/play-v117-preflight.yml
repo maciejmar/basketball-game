@@ -94,7 +94,12 @@ jobs:
         run: |
           printf '#!/bin/sh\nexec google-chrome --no-sandbox --disable-dev-shm-usage "$@"\n' > "$RUNNER_TEMP/chrome-headless"
           chmod +x "$RUNNER_TEMP/chrome-headless"
-          CHROME_BIN="$RUNNER_TEMP/chrome-headless" npm test -- --watch=false --browsers=ChromeHeadless
+          if CHROME_BIN="$RUNNER_TEMP/chrome-headless" npm test -- --watch=false --browsers=ChromeHeadless > "$RUNNER_TEMP/karma-test.log" 2>&1; then
+            echo 'Game tests passed.'
+          else
+            python3 scripts/report_game_test_failure.py "$RUNNER_TEMP/karma-test.log"
+            exit 1
+          fi
       - name: Build and verify signed version 117 AAB (no upload)
         working-directory: android
         run: |
