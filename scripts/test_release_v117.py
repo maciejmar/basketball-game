@@ -55,6 +55,11 @@ class Release117ConfigurationTests(unittest.TestCase):
         self.assertIn(r'\bversionCode\s+117\b', unsigned)
         self.assertIn('basketball-shots-117-unsigned-preflight', unsigned)
 
+    def test_unsigned_ci_reports_game_test_failure_without_private_logs(self):
+        unsigned = (WORKFLOWS / 'android-build.yml').read_text()
+        self.assertIn('scripts/report_game_test_failure.py', unsigned)
+        self.assertIn('karma-test.log', unsigned)
+
 
 if __name__ == '__main__':
     unittest.main()
