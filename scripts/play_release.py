@@ -1,4 +1,4 @@
-"""Publish the signed version 116 AAB to Google Play production.
+"""Publish the signed version 117 AAB to Google Play production.
 
 Usage: python3 scripts/play_release.py preflight|publish [path/to/app-release.aab]
 Credentials are read from PLAY_SERVICE_ACCOUNT_JSON, never from argv.
@@ -11,7 +11,7 @@ import pathlib
 import sys
 
 PACKAGE = 'com.basketballshots.app'
-VERSION = 116
+VERSION = 117
 SCOPE = 'https://www.googleapis.com/auth/androidpublisher'
 
 
@@ -58,8 +58,8 @@ def publish(api, bundle):
         api.edits().tracks().update(
             packageName=PACKAGE, editId=edit_id, track='production',
             body={'track': 'production', 'releases': [{
-                'name': '116', 'versionCodes': [str(VERSION)], 'status': 'completed',
-                'releaseNotes': [{'language': 'pl-PL', 'text': 'Nowy obrońca i 15 sekund na każdy rzut.'}],
+                'name': '117', 'versionCodes': [str(VERSION)], 'status': 'completed',
+                'releaseNotes': [{'language': 'pl-PL', 'text': 'Punkty za trafienie: 3 z miejsca startu lub 2 po podejściu bliżej kosza. Ruch gracza i pościg obrońcy.'}],
             }]},
         ).execute()
         print('::notice::Play publish phase: commit edit', flush=True)

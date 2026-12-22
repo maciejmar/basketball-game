@@ -1,0 +1,57 @@
+name: Audit Basketball Shots Play tracks (no upload)
+
+on:
+  push:
+    tags: ['play-track-audit-v117-*']
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    environment: play-release
+    timeout-minutes: 10
+    env:
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read Play track versions without publishing
+        run: |
+          python3 -m pip install 'google-api-python-client>=2,<3' 'google-auth>=2,<3'
+          python3 - <<'PY'
+          import json
+          import os
+          from google.oauth2 import service_account
+          from googleapiclient.discovery import build
+          from scripts.play_release import PACKAGE, SCOPE, VERSION
+
+          try:
+              credentials = service_account.Credentials.from_service_account_info(
+                  json.loads(os.environ['PLAY_SERVICE_ACCOUNT_JSON']), scopes=[SCOPE],
+              )
+              api = build('androidpublisher', 'v3', credentials=credentials, cache_discovery=False)
+              edit = api.edits().insert(packageName=PACKAGE, body={}).execute()
+              edit_id = edit['id']
+              try:
+                  tracks = api.edits().tracks().list(packageName=PACKAGE, editId=edit_id).execute().get('tracks', [])
+                  for track in tracks:
+                      for release in track.get('releases', []):
+                          codes = ','.join(str(code) for code in release.get('versionCodes', []))
+                          status = release.get('status', 'unknown')
+                          print(f'::notice::Play track {track["track"]}: versionCodes={codes} status={status}')
+                  matches = [(track['track'], release.get('status', 'unknown'))
+                             for track in tracks for release in track.get('releases', [])
+                             if str(VERSION) in map(str, release.get('versionCodes', []))]
+                  print(f'::notice::Version {VERSION} locations: {matches or "none"}')
+              finally:
+                  api.edits().delete(packageName=PACKAGE, editId=edit_id).execute()
+          except Exception as error:
+              code = getattr(getattr(error, 'resp', None), 'status', None)
+              detail = f' HTTP {code}' if isinstance(code, int) else ''
+              print(f'::error::Play track audit failed: {type(error).__name__}{detail}')
+              raise SystemExit(1)
+          PY

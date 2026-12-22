@@ -2,6 +2,15 @@
   <div class="canvas-container">
     <canvas #gameCanvas></canvas>
 
+    <div class="movement-controls" aria-label="Player movement">
+      <button type="button" class="move-button" aria-label="Move left"
+        (pointerdown)="startMove(-1, $event)" (pointerup)="stopMove(-1, $event)"
+        (pointercancel)="stopMove(-1, $event)" (pointerleave)="stopMove(-1, $event)">◀</button>
+      <button type="button" class="move-button" aria-label="Move right"
+        (pointerdown)="startMove(1, $event)" (pointerup)="stopMove(1, $event)"
+        (pointercancel)="stopMove(1, $event)" (pointerleave)="stopMove(1, $event)">▶</button>
+    </div>
+
     <div class="control-rows">
       <div class="controls-bottom">
         <button
@@ -31,6 +40,7 @@
           <div>Team: {{ this.currentTeamToDisplay }}</div>
           <div>Player: {{ this.currentPlayerToDisplay }}</div>
           <div>Shots: {{ this.currentShotToDisplay }}</div>
+          <div class="shot-value">{{ availablePoints }} PT</div>
         </div>
 
         <button (click)="scrollToScores()">

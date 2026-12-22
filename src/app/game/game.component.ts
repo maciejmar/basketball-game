@@ -72,6 +72,13 @@ export class GameComponent implements OnInit, OnDestroy {
   private userInteracted = false;
   private ballExitedTop = false;
   private pointsScored = 0;
+  private shotPoints = 3;
+  private hasMovedThisTurn = false;
+  private readonly startPlayerX = 20;
+  private playerX = this.startPlayerX;
+  private movementDirection: -1 | 0 | 1 = 0;
+  private defenderX = 140;
+  private hasPassedDefender = false;
   private lastTimestamp = 0;
   private gameSpeed = 0.001;
   private shotInProgress = false;
@@ -366,6 +373,12 @@ setAudioVolume(volume: number) {
       this.initializeAudio();
     }
 
+    if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
+      event.preventDefault();
+      this.startMove(event.code === 'ArrowLeft' ? -1 : 1);
+      return;
+    }
+
     if (event.code === 'Space') {
       if (this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
         console.log('Cannot shoot again during the same turn.');
@@ -385,6 +398,11 @@ setAudioVolume(volume: number) {
 
   @HostListener('window:keyup', ['$event'])
   keyUp(event: KeyboardEvent) {
+    if (event.code === 'ArrowLeft' || event.code === 'ArrowRight') {
+      event.preventDefault();
+      this.stopMove(event.code === 'ArrowLeft' ? -1 : 1);
+      return;
+    }
     if (event.code === 'Space') {
       if (!this.charging || this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
         console.log('Cannot shoot again during the same turn.');
@@ -528,24 +546,50 @@ onCanvasClick(event: MouseEvent) {
     const phase = (now - this.turnStartedAt) % 2800;
     return now < this.defenderJumpUntil || (phase >= 1100 && phase < 1750);
   }
+  private isDefenderVulnerable(now = Date.now()): boolean {
+    const phase = (now - this.turnStartedAt) % 2800;
+    return this.isDefenderJumping(now) || (phase >= 900 && phase < 1950);
+  }
 
   private drawDefender(canvasHeight: number) {
-    if (!this.ctx) return;
-    const jumping = this.isDefenderJumping();
-    const image = this.defenderImages[jumping ? 'jump' : 'idle'];
-    if (!image?.complete || !image.naturalWidth) return;
-    const phase = (Date.now() - this.turnStartedAt - 1100) / 650;
-    const lift = jumping ? 35 + 22 * Math.max(0, Math.sin(Math.PI * phase)) : 0;
-    const width = image.width * 0.7;
-    const height = image.height * 0.7;
-    this.ctx.drawImage(image, 140, canvasHeight - 10 - height - lift, width, height);
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = Date.now();
+    const phase = (now - this.turnStartedAt) % 2800;
+    const jumping = this.isDefenderJumping(now);
+    const lift = jumping ? 35 + 22 * Math.max(0, Math.sin(Math.PI * (phase - 1100) / 650)) : 0;
+    const raised = now < this.defenderJumpUntil ? 1 : phase >= 900 && phase < 1100
+      ? (phase - 900) / 200 : phase >= 1750 && phase < 1950
+        ? (1950 - phase) / 200 : this.isDefenderVulnerable(now) ? 1 : 0;
+    const drawPose = (image: HTMLImageElement | null, opacity: number, yLift: number) => {
+      if (!image?.complete || !image.naturalWidth) return;
+      const width = image.width * 0.7;
+      const height = image.height * 0.7;
+      ctx.save();
+      ctx.globalAlpha *= opacity;
+      if (this.hasPassedDefender && this.playerX > this.defenderX) {
+        ctx.translate(2 * this.defenderX + width, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(image, this.defenderX, canvasHeight - 10 - height - yLift, width, height);
+      ctx.restore();
+    };
+    const idle = this.defenderImages['idle'];
+    const jump = this.defenderImages['jump'];
+    if (raised > 0 && raised < 1 && idle?.naturalWidth && jump?.naturalWidth) {
+      drawPose(idle, 1 - raised, 0);
+      drawPose(jump, raised, 0);
+    } else {
+      drawPose(this.defenderImages[raised > 0 ? 'jump' : 'idle'], 1, lift);
+    }
   }
 
   private checkDefenderBlock() {
     if (!this.shotInProgress || this.shotBlocked || this.ballScored ||
         !this.isDefenderJumping() || this.ball.velX <= 0) return;
     const height = this.gameCanvas.nativeElement.height;
-    if (this.ball.x + this.ball.radius < 150 || this.ball.x - this.ball.radius > 230 ||
+    if (this.ball.x + this.ball.radius < this.defenderX + 10 ||
+        this.ball.x - this.ball.radius > this.defenderX + 90 ||
         this.ball.y < height - 390 || this.ball.y > height - 180) return;
 
     this.shotBlocked = true;
@@ -571,6 +615,41 @@ onCanvasClick(event: MouseEvent) {
     this.nextTurn(true);
   }
 
+  get availablePoints(): number {
+    return this.hasMovedThisTurn ? 2 : 3;
+  }
+
+  startMove(direction: -1 | 1, event?: PointerEvent) {
+    event?.preventDefault();
+    if (this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) return;
+    this.movementDirection = direction;
+  }
+
+  stopMove(direction: -1 | 1, event?: PointerEvent) {
+    event?.preventDefault();
+    if (this.movementDirection === direction) this.movementDirection = 0;
+  }
+
+  private updateMovement(seconds: number) {
+    if ((!this.movementDirection && !this.hasPassedDefender) || this.shotInProgress || this.showMatchEnd ||
+        (this.playWithComputer && this.currentTeam === 2)) return;
+    let nextX = Math.max(this.startPlayerX,
+      Math.min(this.basket.x - 180, this.playerX + this.movementDirection * 180 * seconds));
+    const defenderGate = this.defenderX - 30;
+    if (!this.isDefenderVulnerable()) {
+      if (this.playerX <= defenderGate && nextX > defenderGate) nextX = defenderGate;
+      if (this.playerX > defenderGate && nextX <= defenderGate) nextX = defenderGate + 1;
+    }
+    if (nextX > defenderGate) this.hasPassedDefender = true;
+    if (nextX !== this.playerX) this.hasMovedThisTurn = true;
+    this.playerX = nextX;
+    if (this.hasPassedDefender) {
+      const target = Math.max(140, this.playerX - 65);
+      this.defenderX += Math.sign(target - this.defenderX) *
+        Math.min(Math.abs(target - this.defenderX), 120 * seconds);
+    }
+  }
+
   shoot() {
     if (this.shotInProgress || this.showMatchEnd) {
       console.log('Cannot shoot again during the same turn.');
@@ -582,6 +661,7 @@ onCanvasClick(event: MouseEvent) {
     }
     this.clearShotClock();
     this.pointsScored = 0;
+    this.shotPoints = this.availablePoints;
     this.startShotTimer();
     this.ball.velX = this.chargePower * Math.cos(this.angle * Math.PI / 180);
     this.ball.velY = -this.chargePower * Math.sin(this.angle * Math.PI / 180);
@@ -619,14 +699,8 @@ onCanvasClick(event: MouseEvent) {
 
     if (ballInBasket && ballAboveBasketUp && ballInMiddleOfBasket && this.ball.velY > 0) {
       if (!this.ballScored) {
-        if (this.ballExitedTop) {
-          console.log('ballExitedTop ', this.ballExitedTop);
-          this.pointsScored = 3;
-          this.addPoints(3);
-        } else {
-          this.pointsScored = 2;
-          this.addPoints(2);
-        }
+        this.pointsScored = this.shotPoints;
+        this.addPoints(this.shotPoints);
         this.ballScored = true;
         if (this.shotTimer) clearTimeout(this.shotTimer);
         this.shotTimer = null;
@@ -830,6 +904,12 @@ onCanvasClick(event: MouseEvent) {
       if(currentPlayer?.shots != null) currentPlayer.shots += 1;
       else console.log('no current player - error!');
     }
+    this.playerX = this.startPlayerX;
+    this.movementDirection = 0;
+    this.hasMovedThisTurn = false;
+    this.defenderX = 140;
+    this.hasPassedDefender = false;
+    this.initialBallPosition.x = this.initialBallXPosition;
     this.ball.x = this.initialBallPosition.x;
     this.ball.y = this.initialBallPosition.y;
     this.ball.velX = 0;
@@ -1031,10 +1111,12 @@ onCanvasClick(event: MouseEvent) {
         this.angle = 90;
       }
     }
+
+    this.updateMovement(Math.min(Math.max(elapsed, 0), 0.05));
   
     const idleDribblePosition = this.getIdleDribblePosition(canvasHeight, timestamp);
 
-    if (this.charging && this.ball.x === this.initialBallPosition.x) {
+    if (this.charging && !this.shotInProgress) {
       const chargingBallPosition = this.getChargingBallPosition(canvasHeight);
       this.ball.x = chargingBallPosition.x;
       this.ball.y = chargingBallPosition.y;
@@ -1467,13 +1549,13 @@ onCanvasClick(event: MouseEvent) {
     const playerHeight = (playerImage?.height ?? 360) * 0.7;
 
     return {
-      x: this.initialBallXPosition,
+      x: this.initialBallXPosition + this.playerX - this.startPlayerX,
       y: canvasHeight - playerHeight - this.ball.radius - 10 + 45,
     };
   }
 
   private getIdlePlayerPose(canvasHeight: number, timestamp: number, baseWidth: number, baseHeight: number) {
-    const playerX = 20;
+    const playerX = this.playerX;
     const groundY = canvasHeight - 10;
 
     if (this.shotInProgress) {

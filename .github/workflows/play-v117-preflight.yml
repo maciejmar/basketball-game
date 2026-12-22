@@ -1,0 +1,135 @@
+name: Preflight Basketball Shots 117 release (no upload)
+
+on:
+  push:
+    tags: ['play-preflight-v117-*']
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    environment: play-release
+    timeout-minutes: 60
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      MYAPP_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      MYAPP_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      MYAPP_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test release safety checks
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Check credentials and prepare private signing file
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          required = ('ANDROID_KEYSTORE_BASE64', 'MYAPP_RELEASE_STORE_PASSWORD',
+                      'MYAPP_RELEASE_KEY_ALIAS', 'MYAPP_RELEASE_KEY_PASSWORD',
+                      'PLAY_SERVICE_ACCOUNT_JSON')
+          absent = [name for name in required if not os.environ.get(name)]
+          if absent:
+              raise SystemExit('Missing play-release environment secrets: ' + ', '.join(absent))
+          gradle = pathlib.Path('android/app/build.gradle').read_text()
+          if not re.search(r'\bversionCode\s+117\b', gradle):
+              raise SystemExit('Expected versionCode 117')
+          signing_env = pathlib.Path('.env')
+          signing_env.write_text('BASKETBALL_KEYSTORE_BASE64=' + os.environ['ANDROID_KEYSTORE_BASE64'] + '\n')
+          signing_env.chmod(0o600)
+          print('Credentials present; versionCode 117 confirmed.')
+          PY
+      - name: Check Google Play access and unused version code (no upload)
+        run: |
+          python3 -m pip install 'google-api-python-client>=2,<3' 'google-auth>=2,<3'
+          python3 - <<'PY'
+          import json
+          import re
+          import sys
+          from scripts.play_release import main
+          try:
+              sys.argv = ['play_release.py', 'preflight']
+              main()
+          except Exception as error:
+              status = getattr(getattr(error, 'resp', None), 'status', None)
+              detail = f' HTTP {status}' if isinstance(status, int) else ''
+              try:
+                  payload = json.loads(getattr(error, 'content', b'{}'))
+                  reason = payload.get('error', {}).get('errors', [{}])[0].get('reason', '')
+                  if not reason:
+                      reason = payload.get('error', {}).get('details', [{}])[0].get('reason', '')
+              except (ValueError, KeyError, IndexError, TypeError):
+                  reason = ''
+              if re.fullmatch(r'[A-Za-z_]{1,60}', reason):
+                  detail += f' reason={reason}'
+              print(f'::error::Play preflight: {type(error).__name__}{detail}', flush=True)
+              raise SystemExit(1)
+          PY
+      - name: Install Android SDK 36
+        run: |
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build web app and synchronize Android
+        run: |
+          npm ci
+          npm run build -- --configuration=production
+          npx cap sync android
+      - name: Run game tests in headless Chrome
+        run: |
+          printf '#!/bin/sh\nexec google-chrome --no-sandbox --disable-dev-shm-usage "$@"\n' > "$RUNNER_TEMP/chrome-headless"
+          chmod +x "$RUNNER_TEMP/chrome-headless"
+          CHROME_BIN="$RUNNER_TEMP/chrome-headless" npm test -- --watch=false --browsers=ChromeHeadless
+      - name: Build and verify signed version 117 AAB (no upload)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          if ! ./gradlew bundleRelease --no-daemon > "$RUNNER_TEMP/gradle-bundle.log" 2>&1; then
+            python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          log = (pathlib.Path(os.environ['RUNNER_TEMP']) / 'gradle-bundle.log').read_text(errors='replace')
+          causes = (
+              (r'(?i)keystore password was incorrect|keystore was tampered with|password verification failed', 'keystore password mismatch'),
+              (r'(?i)cannot recover key|failed to decrypt safe contents', 'key password mismatch'),
+              (r'(?i)no key with alias|no key found for alias|alias .* does not exist', 'key alias not found'),
+              (r'(?i)illegal base64 character|invalid base64', 'keystore Base64 invalid'),
+              (r'(?i)failed to read key', 'keystore key cannot be read (check alias and key password)'),
+              (r'(?i)validateSigningRelease|signingConfig', 'signing configuration invalid'),
+          )
+          category = next((name for pattern, name in causes if re.search(pattern, log)), 'unclassified Gradle failure')
+          print(f'::error::Signed AAB build failed: {category}. Review private Actions logs for details.')
+          PY
+            exit 1
+          fi
+          jarsigner -verify -verbose app/build/outputs/bundle/release/app-release.aab | grep -F 'jar verified.'
+      - name: Match AAB signer to the registered Play upload key
+        run: python3 scripts/check_upload_cert.py android/app/build/outputs/bundle/release/app-release.aab
+      - name: Verify packaged gameplay artwork
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          path = 'android/app/build/outputs/bundle/release/app-release.aab'
+          with zipfile.ZipFile(path) as bundle:
+              for name in ('base/assets/public/assets/defender_idle.png',
+                           'base/assets/public/assets/defender_jump.png'):
+                  if name not in bundle.namelist():
+                      raise SystemExit('Missing gameplay asset: ' + name)
+          print('Signed bundle includes defender artwork. No upload performed.')
+          PY

@@ -5,38 +5,39 @@ from unittest import mock
 from types import SimpleNamespace
 import sys
 
-from scripts.play_release import publish, validate_version
+from scripts.play_release import VERSION, publish, validate_version
 
 
 class VersionPreflightTests(unittest.TestCase):
-    def test_accepts_116_after_production_115(self):
-        tracks = [{'track': 'production', 'releases': [{'status': 'completed', 'versionCodes': ['115']}]}]
-        self.assertEqual(validate_version(tracks, 116), 115)
+    def test_accepts_117_after_production_116(self):
+        self.assertEqual(VERSION, 117)
+        tracks = [{'track': 'production', 'releases': [{'status': 'completed', 'versionCodes': ['116']}]}]
+        self.assertEqual(validate_version(tracks, 117), 116)
 
-    def test_rejects_116_when_another_track_already_uses_it(self):
+    def test_rejects_117_when_another_track_already_uses_it(self):
         tracks = [
-            {'track': 'production', 'releases': [{'versionCodes': ['115']}]},
-            {'track': 'internal', 'releases': [{'versionCodes': ['116']}]},
+            {'track': 'production', 'releases': [{'versionCodes': ['116']}]},
+            {'track': 'internal', 'releases': [{'versionCodes': ['117']}]},
         ]
-        with self.assertRaisesRegex(ValueError, '116'):
-            validate_version(tracks, 116)
-
-    def test_rejects_116_when_a_higher_code_is_in_use(self):
-        tracks = [{'track': 'beta', 'releases': [{'versionCodes': ['117']}]}]
         with self.assertRaisesRegex(ValueError, '117'):
-            validate_version(tracks, 116)
+            validate_version(tracks, 117)
+
+    def test_rejects_117_when_a_higher_code_is_in_use(self):
+        tracks = [{'track': 'beta', 'releases': [{'versionCodes': ['118']}]}]
+        with self.assertRaisesRegex(ValueError, '118'):
+            validate_version(tracks, 117)
 
 
 class PublishingTests(unittest.TestCase):
-    def publisher(self, uploaded_code=116):
+    def publisher(self, uploaded_code=117):
         api = mock.MagicMock()
         api.edits().insert().execute.side_effect = [{'id': 'upload-edit'}, {'id': 'readback-edit'}]
         api.edits().tracks().list().execute.return_value = {
-            'tracks': [{'track': 'production', 'releases': [{'versionCodes': ['115']}]}]
+            'tracks': [{'track': 'production', 'releases': [{'versionCodes': ['116']}]}]
         }
         api.edits().bundles().upload().execute.return_value = {'versionCode': uploaded_code}
         api.edits().tracks().get().execute.return_value = {
-            'releases': [{'versionCodes': ['116'], 'status': 'completed'}]
+            'releases': [{'versionCodes': ['117'], 'status': 'completed'}]
         }
         return api
 
@@ -47,13 +48,16 @@ class PublishingTests(unittest.TestCase):
                 publish(api, 'signed.aab')
         api.edits().tracks().update.assert_called_once()
         self.assertEqual(api.edits().tracks().update.call_args.kwargs['track'], 'production')
+        release = api.edits().tracks().update.call_args.kwargs['body']['releases'][0]
+        self.assertEqual(release['versionCodes'], ['117'])
+        self.assertIn('punkty', release['releaseNotes'][0]['text'].lower())
         api.edits().commit.assert_called_once()
         self.assertEqual(api.edits().tracks().get.call_args.kwargs['track'], 'production')
 
     def test_wrong_uploaded_version_does_not_commit(self):
-        api = self.publisher(uploaded_code=115)
+        api = self.publisher(uploaded_code=116)
         with mock.patch.dict(sys.modules, {'googleapiclient.http': SimpleNamespace(MediaFileUpload=lambda *a, **k: object())}):
-            with self.assertRaisesRegex(ValueError, '115'):
+            with self.assertRaisesRegex(ValueError, '116'):
                 publish(api, 'signed.aab')
         api.edits().commit.assert_not_called()
         api.edits().delete.assert_called_once()

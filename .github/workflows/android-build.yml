@@ -53,7 +53,7 @@ jobs:
           import re
           import zipfile
           gradle = pathlib.Path('android/app/build.gradle').read_text()
-          assert re.search(r'\bversionCode\s+116\b', gradle)
+          assert re.search(r'\bversionCode\s+117\b', gradle)
           bundle = pathlib.Path('android/app/build/outputs/bundle/release/app-release.aab')
           assert bundle.stat().st_size > 0
           with zipfile.ZipFile(bundle) as archive:
@@ -61,11 +61,11 @@ jobs:
               for name in ('base/assets/public/assets/defender_idle.png',
                            'base/assets/public/assets/defender_jump.png'):
                   assert name in names, name
-          print('Version 116 AAB contains the defender artwork. UNSIGNED: NOT for Play upload.')
+          print('Version 117 AAB contains the defender artwork. UNSIGNED: NOT for Play upload.')
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: basketball-shots-116-unsigned-preflight
+          name: basketball-shots-117-unsigned-preflight
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
           retention-days: 7
