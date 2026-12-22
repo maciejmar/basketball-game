@@ -60,12 +60,16 @@ class Release117ConfigurationTests(unittest.TestCase):
         self.assertIn('scripts/report_game_test_failure.py', unsigned)
         self.assertIn('karma-test.log', unsigned)
 
-    def test_signed_workflows_report_only_sanitized_game_test_failures(self):
+    def test_signed_workflows_require_unsigned_master_ci_instead_of_rerunning_chrome(self):
         for name in ('play-v117-preflight.yml', 'play-production-v117.yml'):
             with self.subTest(workflow=name):
                 workflow = (WORKFLOWS / name).read_text()
-                self.assertIn('scripts/report_game_test_failure.py', workflow)
-                self.assertIn('karma-test.log', workflow)
+                self.assertIn('actions: read', workflow)
+                self.assertIn('python3 scripts/check_unsigned_ci.py', workflow)
+                self.assertNotIn('npm test', workflow)
+                self.assertLess(workflow.index('python3 scripts/check_unsigned_ci.py'),
+                                workflow.index('Check Google Play' if name.endswith('preflight.yml')
+                                               else 'Check Google Play version codes before build'))
 
 
 if __name__ == '__main__':

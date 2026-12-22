@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   preflight:
@@ -20,6 +21,10 @@ jobs:
       PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
     steps:
       - uses: actions/checkout@v4
+      - name: Require successful unsigned CI for this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_unsigned_ci.py
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -90,16 +95,6 @@ jobs:
           npm ci
           npm run build -- --configuration=production
           npx cap sync android
-      - name: Run game tests in headless Chrome
-        run: |
-          printf '#!/bin/sh\nexec google-chrome --no-sandbox --disable-dev-shm-usage "$@"\n' > "$RUNNER_TEMP/chrome-headless"
-          chmod +x "$RUNNER_TEMP/chrome-headless"
-          if CHROME_BIN="$RUNNER_TEMP/chrome-headless" npm test -- --watch=false --browsers=ChromeHeadless > "$RUNNER_TEMP/karma-test.log" 2>&1; then
-            echo 'Game tests passed.'
-          else
-            python3 scripts/report_game_test_failure.py "$RUNNER_TEMP/karma-test.log"
-            exit 1
-          fi
       - name: Build and verify signed version 117 AAB (no upload)
         working-directory: android
         run: |
