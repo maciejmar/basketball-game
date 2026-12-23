@@ -20,7 +20,7 @@ class Release118ConfigurationTests(unittest.TestCase):
         self.assertIn(r'\bversionCode\s+118\b', workflow)
         self.assertIn('basketball-shots-118-unsigned-preflight', workflow)
         self.assertIn('scripts/report_game_test_failure.py', workflow)
-        self.assertIn('--single-process --no-zygote', workflow)
+        self.assertNotIn('--single-process', workflow)
         self.assertIn('--karma-config=karma.release.conf.cjs', workflow)
         self.assertIn('random: false', (ROOT / 'karma.release.conf.cjs').read_text())
         self.assertLess(workflow.index('Run game tests in headless Chrome'), workflow.index('Build unsigned AAB'))
