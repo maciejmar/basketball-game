@@ -36,9 +36,9 @@ jobs:
           npm run build -- --configuration=production
       - name: Run game tests in headless Chrome
         run: |
-          printf '#!/bin/sh\nexec google-chrome --no-sandbox --disable-dev-shm-usage "$@"\n' > "$RUNNER_TEMP/chrome-headless"
+          printf '#!/bin/sh\nexec google-chrome --no-sandbox --disable-dev-shm-usage --single-process --no-zygote "$@"\n' > "$RUNNER_TEMP/chrome-headless"
           chmod +x "$RUNNER_TEMP/chrome-headless"
-          if CHROME_BIN="$RUNNER_TEMP/chrome-headless" npm test -- --watch=false --browsers=ChromeHeadless > "$RUNNER_TEMP/karma-test.log" 2>&1; then
+          if CHROME_BIN="$RUNNER_TEMP/chrome-headless" npm test -- --watch=false --browsers=ChromeHeadless --karma-config=karma.release.conf.cjs > "$RUNNER_TEMP/karma-test.log" 2>&1; then
             echo 'Game tests passed.'
           else
             python3 scripts/report_game_test_failure.py "$RUNNER_TEMP/karma-test.log"
