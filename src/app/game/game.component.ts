@@ -86,9 +86,10 @@ export class GameComponent implements OnInit, OnDestroy {
   private lastTimestamp = 0;
   private gameSpeed = 0.001;
   private shotInProgress = false;
-  private playWithComputer = false;
+  private playWithComputer = true;
   private debounceShot = false;
-  difficulty: 'easy' | 'medium' | 'hard' = 'hard';
+  private defensivePressHeld = false;
+  difficulty: 'medium' | 'hard' = 'medium';
   private coefficientOfRestitution = 0.6; 
   public showModal = false;
   public modalMessage = '';
@@ -108,12 +109,12 @@ export class GameComponent implements OnInit, OnDestroy {
   private computerTurnTimer: ReturnType<typeof setTimeout> | null = null;
   private computerReleaseTimer: ReturnType<typeof setTimeout> | null = null;
   private computerResultTimer: ReturnType<typeof setTimeout> | null = null;
-  private computerPoseTimer: ReturnType<typeof setTimeout> | null = null;
   private computerFlight: { x: number; y: number; startedAt: number; made: boolean } | null = null;
   private scoreFallStartedAt: number | null = null;
   private scoreFallFromY = 0;
   private netSwayStartedAt: number | null = null;
   private computerMoving = false;
+  private computerDriveStartX = this.startPlayerX;
   private defenderJumpUntil = 0;
   private shotBlocked = false;
   private cleanRelease = false;
@@ -191,8 +192,7 @@ export class GameComponent implements OnInit, OnDestroy {
    private gameStateService: GameStateService, private volumeService: VolumeService, private admobService: AdmobService) {
     const navigation = this.router.getCurrentNavigation();
     if (navigation && navigation.extras.state) {
-      this.playWithComputer = navigation.extras.state['playWithComputer'] || false;
-      this.difficulty = navigation.extras.state['difficulty'] || 'hard';
+      this.difficulty = navigation.extras.state['difficulty'] === 'hard' ? 'hard' : 'medium';
     }
   }
 
@@ -228,7 +228,6 @@ export class GameComponent implements OnInit, OnDestroy {
     if (this.computerTurnTimer) clearTimeout(this.computerTurnTimer);
     if (this.computerReleaseTimer) clearTimeout(this.computerReleaseTimer);
     if (this.computerResultTimer) clearTimeout(this.computerResultTimer);
-    if (this.computerPoseTimer) clearTimeout(this.computerPoseTimer);
     if (this.shotTimer) {
       clearTimeout(this.shotTimer);
       this.shotTimer = null;
@@ -440,7 +439,13 @@ setAudioVolume(volume: number) {
     }
 
     if (event.code === 'Space') {
-      if (this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
+      event.preventDefault();
+      if (event.repeat || this.defensivePressHeld) return;
+      if (this.playWithComputer && this.currentTeam === 2) {
+        this.startCharge();
+        return;
+      }
+      if (this.shotInProgress || this.showMatchEnd) {
         console.log('Cannot shoot again during the same turn.');
         return;
       }
@@ -465,6 +470,11 @@ setAudioVolume(volume: number) {
       return;
     }
     if (event.code === 'Space') {
+      event.preventDefault();
+      if (this.defensivePressHeld) {
+        this.stopCharge();
+        return;
+      }
       if (!this.charging || this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
         console.log('Cannot shoot again during the same turn.');
         return;
@@ -625,7 +635,8 @@ onCanvasClick(event: MouseEvent) {
     const landing = phase >= 1750 && phase < 1950;
     const lift = jumping ? 35 + 22 * Math.max(0, Math.sin(Math.PI * (phase - 1100) / 650))
       : windup ? -12 * (phase - 900) / 200 : landing ? -12 * (1950 - phase) / 200 : 0;
-    const raised = computerAttacking ? 0 : now < this.defenderJumpUntil ? 1 : phase >= 900 && phase < 1100
+    const raised = computerAttacking ? this.computerFlight && now - this.computerFlight.startedAt < 1000 ? 1 : 0
+      : now < this.defenderJumpUntil ? 1 : phase >= 900 && phase < 1100
       ? (phase - 900) / 200 : phase >= 1750 && phase < 1950
         ? (1950 - phase) / 200 : this.isDefenderVulnerable(now) ? 1 : 0;
     const drawPose = (image: HTMLImageElement | null, opacity: number, yLift: number) => {
@@ -686,23 +697,31 @@ onCanvasClick(event: MouseEvent) {
     return this.hasMovedThisTurn ? 2 : 3;
   }
 
+  get defendingComputer(): boolean {
+    return this.playWithComputer && this.currentTeam === 2 && !this.shotInProgress;
+  }
+
   startMove(direction: -1 | 1, event?: PointerEvent) {
     event?.preventDefault();
-    if (this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) return;
+    if (this.shotInProgress || this.showMatchEnd) return;
     this.movementDirection = direction;
   }
 
   stopMove(direction: -1 | 1, event?: PointerEvent) {
     event?.preventDefault();
-    if (this.playWithComputer && this.currentTeam === 2) return;
     if (this.movementDirection === direction) this.movementDirection = 0;
   }
 
   private updateMovement(seconds: number) {
-    if (this.shotInProgress || this.showMatchEnd ||
-        (this.playWithComputer && this.currentTeam === 2 && !this.computerMoving)) return;
+    if (this.shotInProgress || this.showMatchEnd) return;
+    if (this.playWithComputer && this.currentTeam === 2) {
+      this.defenderX = Math.max(this.startPlayerX,
+        Math.min(this.basket.x - 180, this.defenderX + this.movementDirection * 180 * seconds));
+      if (!this.computerMoving) return;
+    }
     let nextX = Math.max(this.startPlayerX,
-      Math.min(this.basket.x - 180, this.playerX + this.movementDirection * 180 * seconds));
+      Math.min(this.basket.x - 180, this.playerX +
+        (this.playWithComputer && this.currentTeam === 2 ? 1 : this.movementDirection) * 180 * seconds));
     const defenderGate = this.defenderX - 30;
     if (!this.isDefenderVulnerable()) {
       if (this.playerX <= defenderGate && nextX > defenderGate) nextX = defenderGate;
@@ -715,7 +734,7 @@ onCanvasClick(event: MouseEvent) {
         !this.hasPassedDefender && !this.isDefenderVulnerable() &&
         this.playerX >= this.defenderX - 40 &&
         this.ball.x >= this.defenderX + 12 && this.ball.x <= this.defenderX + 100 &&
-        this.ball.y >= this.gameCanvas.nativeElement.height - 110) {
+        this.ball.y >= this.gameCanvas.nativeElement.height - 180) {
       this.currentTeam = 2;
       this.angleCharging = false;
       clearTimeout(this.angleResetTimeout);
@@ -935,11 +954,10 @@ onCanvasClick(event: MouseEvent) {
     this.computerReleaseTimer = null;
     if (this.computerResultTimer) clearTimeout(this.computerResultTimer);
     this.computerResultTimer = null;
-    if (this.computerPoseTimer) clearTimeout(this.computerPoseTimer);
-    this.computerPoseTimer = null;
     if (this.computerFlight) this.displayScoreText = false;
     this.computerFlight = null;
     this.computerMoving = false;
+    this.defensivePressHeld = false;
     this.clearShotClock();
     this.scoreFallStartedAt = null;
     this.netSwayStartedAt = null;
@@ -1039,6 +1057,7 @@ onCanvasClick(event: MouseEvent) {
     this.shotBlocked = false;
     this.computerFlight = null;
     this.computerMoving = false;
+    this.defensivePressHeld = false;
     this.scoreFallStartedAt = null;
     this.netSwayStartedAt = null;
     this.startShotClock();
@@ -1358,7 +1377,7 @@ onCanvasClick(event: MouseEvent) {
       const playerHeight = playerImage.height * 0.7;
       const idlePose = this.getIdlePlayerPose(canvasHeight, timestamp, playerWidth, playerHeight);
       const running = this.movementDirection !== 0 && !this.charging && !this.shotInProgress &&
-        this.playerState === 'player_4' && !(this.playWithComputer && this.currentTeam === 2);
+        this.playerState === 'player_4';
       const runner = this.runImages[Math.floor(timestamp / 120) % this.runImages.length];
       const pose = running && runner?.naturalWidth ? runner : playerImage;
       const drawX = this.playWithComputer && this.currentTeam === 2 ? this.defenderX : idlePose.x;
@@ -1559,6 +1578,12 @@ onCanvasClick(event: MouseEvent) {
     if (event) {
       event.preventDefault();
     }
+    if (this.playWithComputer && this.currentTeam === 2) {
+      if (this.defensivePressHeld) return;
+      this.defensivePressHeld = true;
+      this.tryStealComputerBall();
+      return;
+    }
      // Prevent starting a new shot if one is already in progress
     if (this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
       console.log('Cannot shoot again during the same turn.');
@@ -1575,6 +1600,10 @@ onCanvasClick(event: MouseEvent) {
   stopCharge(event?: TouchEvent) {
     if (event) {
       event.preventDefault();
+    }
+    if (this.defensivePressHeld) {
+      this.defensivePressHeld = false;
+      return;
     }
     if (!this.charging || this.shotInProgress || this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) {
       console.log('Cannot shoot again during the same turn.');
@@ -1759,18 +1788,45 @@ onCanvasClick(event: MouseEvent) {
     window.removeEventListener('keydown', this.audioInitHandler);
   }
 
+  private tryStealComputerBall() {
+    if (this.shotInProgress || this.showMatchEnd || this.currentTeam !== 2 ||
+        (this.shotClockDeadline && Date.now() >= this.shotClockDeadline) ||
+        Math.abs(this.defenderX - this.playerX) > 125 ||
+        Math.abs(this.defenderX + 70 - this.ball.x) > 100 ||
+        this.ball.y < this.gameCanvas.nativeElement.height - 180) return;
+
+    const humanX = this.defenderX;
+    this.turnSequence++;
+    if (this.computerTurnTimer) clearTimeout(this.computerTurnTimer);
+    if (this.computerReleaseTimer) clearTimeout(this.computerReleaseTimer);
+    if (this.computerResultTimer) clearTimeout(this.computerResultTimer);
+    this.computerTurnTimer = this.computerReleaseTimer = this.computerResultTimer = null;
+    this.computerMoving = false;
+    this.movementDirection = 0;
+    this.currentTeam = 1;
+    this.playerState = 'player_4';
+    this.playerX = humanX;
+    this.defenderX = Math.max(this.startPlayerX, humanX - 70);
+    this.hasPassedDefender = true;
+    this.hasMovedThisTurn = false;
+    this.ball.x = this.playerX + (this.playerImages['player_4']?.width ?? 194) * 0.7 * 0.72;
+    this.ball.y = this.gameCanvas.nativeElement.height - this.ball.radius - this.idleDribbleFloorOffset;
+    this.clearShotClock();
+    this.startShotClock();
+  }
+
   private computerShoots() {
     if (this.currentTeam !== 2 || this.shotInProgress || this.showMatchEnd) return;
     const turn = this.turnSequence;
     if (this.computerReleaseTimer) return;
     this.computerMoving = true;
-    this.movementDirection = 1;
+    this.computerDriveStartX = this.playerX;
     this.computerReleaseTimer = setTimeout(() => {
       this.computerReleaseTimer = null;
       if (turn !== this.turnSequence || this.currentTeam !== 2 || this.shotInProgress || this.showMatchEnd) return;
-      this.updateMovement(1); // The computer attempts to pass the defender before releasing.
+      // Complete only the distance not already covered by animation frames.
+      this.updateMovement(Math.max(0, 1 - (this.playerX - this.computerDriveStartX) / 180));
       this.computerMoving = false;
-      this.movementDirection = 0;
       this.chargePower = 20;
       this.angle = 45;
       const release = this.getChargingBallPosition(this.gameCanvas.nativeElement.height);
@@ -1780,15 +1836,10 @@ onCanvasClick(event: MouseEvent) {
       if (!this.shotInProgress) return;
       this.ball.velX = 0;
       this.ball.velY = 0;
-      this.computerFlight = { x: this.ball.x, y: this.ball.y, startedAt: Date.now(), made: Math.random() < 0.4 };
+      this.computerFlight = { x: this.ball.x, y: this.ball.y, startedAt: Date.now(), made: Math.random() < (this.difficulty === 'hard' ? 0.8 : 0.4) };
       if (this.swooshSound) {
         this.playSound(this.swooshSound);
       }
-      this.playerState = 'player_3';
-      this.computerPoseTimer = setTimeout(() => {
-        this.computerPoseTimer = null;
-        if (turn === this.turnSequence) this.playerState = 'player_4';
-      }, 1000);
       this.computerResultTimer = setTimeout(() => {
         this.computerResultTimer = null;
         if (turn !== this.turnSequence || !this.computerFlight || !this.shotInProgress) return;

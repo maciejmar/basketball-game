@@ -9,13 +9,11 @@
     </p>
 
     <div class="menu-panel">
-      <button (click)="startGame()" class="menu-button menu-button-primary">Start Match</button>
-      <button (click)="playWithComputer()" class="menu-button">Play vs Computer</button>
+      <button (click)="startGame()" class="menu-button menu-button-primary">1 vs 1</button>
 
       <label class="difficulty-panel" for="difficulty">
         <span class="difficulty-label">Computer Difficulty</span>
         <select id="difficulty" [(ngModel)]="difficulty" class="difficulty-select">
-          <option value="easy">Easy</option>
           <option value="medium">Medium</option>
           <option value="hard">Hard</option>
         </select>

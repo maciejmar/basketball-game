@@ -31,9 +31,10 @@
           (mouseup)="stopCharge()"
           (touchstart)="startCharge($event)"
           (touchend)="stopCharge($event)"
+          (touchcancel)="stopCharge($event)"
         >
-          <img src="assets/powerButton.png" class="button-image" alt="Charge">
-          <h2><span *ngIf="showTooltips" class="badge bdg-brown">Hold and release <br> to adjust power</span></h2>
+          <img src="assets/powerButton.png" class="button-image" [alt]="defendingComputer ? 'Steal ball' : 'Charge'">
+          <h2><span *ngIf="showTooltips" class="badge bdg-brown">{{ defendingComputer ? 'Tap once near the computer to steal' : 'Hold and release to adjust power' }}</span></h2>
         </button>
 
         <div class="current-shooting">

@@ -1,5 +1,4 @@
 import pathlib
-import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -7,13 +6,15 @@ WORKFLOWS = ROOT / '.github' / 'workflows'
 
 
 class Release118ConfigurationTests(unittest.TestCase):
-    def test_android_and_play_release_target_118(self):
-        gradle = (ROOT / 'android/app/build.gradle').read_text()
-        play = (ROOT / 'scripts/play_release.py').read_text()
-        self.assertRegex(gradle, r'\bversionCode\s+118\b')
-        self.assertRegex(gradle, r'\bversionName\s+"118"')
-        self.assertRegex(play, r'\bVERSION = 118\b')
-        self.assertIn("'name': '118'", play)
+    def test_archived_workflows_target_118_not_current_gradle(self):
+        for name in ('play-v118-preflight.yml', 'play-production-v118.yml'):
+            workflow = (WORKFLOWS / name).read_text()
+            with self.subTest(workflow=name):
+                self.assertIn('versionCode 118', workflow)
+        unsigned = (WORKFLOWS / 'android-build.yml').read_text()
+        self.assertIn(r'\bversionCode\s+118\b', unsigned)
+        self.assertIn('workflow_dispatch:', unsigned)
+        self.assertNotIn('branches: [master]', unsigned)
 
     def test_unsigned_ci_builds_118_and_keeps_game_test_gate(self):
         workflow = (WORKFLOWS / 'android-build.yml').read_text()

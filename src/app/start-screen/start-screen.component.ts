@@ -14,7 +14,7 @@ import { VolumeService } from '../services/volume.service';
   imports: [CommonModule, FormsModule, VolumeControlComponent] // Add FormsModule here
 })
 export class StartScreenComponent {
-  difficulty: string = 'easy';
+  difficulty: string = 'medium';
   private backgroundMusic: HTMLAudioElement | null = null;
   private menuClickSound: HTMLAudioElement | null = null;
   public isMusicPlaying = false;
@@ -110,12 +110,6 @@ export class StartScreenComponent {
   }
 
   startGame() {
-    this.playMenuClick();
-    this.stopBackgroundMusic();
-    this.router.navigate(['/game']);
-  }
-
-  playWithComputer() {
     this.playMenuClick();
     this.stopBackgroundMusic();
     this.router.navigate(['/game'], { state: { playWithComputer: true, difficulty: this.difficulty } });

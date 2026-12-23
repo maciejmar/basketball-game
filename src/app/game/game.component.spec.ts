@@ -5,6 +5,7 @@ import { GameComponent } from './game.component';
 describe('GameComponent', () => {
   let component: GameComponent;
   let fixture: ComponentFixture<GameComponent>;
+  let defaultComputerMode: boolean;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
@@ -14,11 +15,14 @@ describe('GameComponent', () => {
     
     fixture = TestBed.createComponent(GameComponent);
     component = fixture.componentInstance;
+    defaultComputerMode = (component as any).playWithComputer;
+    (component as any).playWithComputer = false; // Preserve manual-turn fixtures for legacy tests.
     fixture.detectChanges();
   });
 
   it('should create', () => {
     expect(component).toBeTruthy();
+    expect(defaultComputerMode).toBeTrue();
   });
 
   it('ends an unattempted shot after 15 seconds and advances exactly one turn', fakeAsync(() => {
@@ -695,6 +699,89 @@ describe('GameComponent', () => {
     game.ngOnDestroy();
   }));
 
+  it('lets the computer steal a reachable dribble without requiring the ball to touch the floor', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.resetBallForNextShot();
+    game.turnStartedAt = Date.now();
+    game.ball.x = game.defenderX + 50;
+    game.ball.y = 580;
+    game.startMove(1);
+    game.updateMovement(1);
+    expect(game.currentTeam).toBe(2);
+    expect(game.shotCount).toBe(0);
+    game.ngOnDestroy();
+  }));
+
+  it('lets the human approach the black-shirt ball carrier and steal with a single power press', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    game.computerShoots();
+    game.defenderX = 400;
+    game.ball.x = 170;
+    game.ball.y = 620;
+    game.startCharge();
+    expect(game.currentTeam).toBe(2);
+    expect(game.charging).toBeFalse();
+    game.stopCharge();
+    game.defenderX = 140;
+    game.playerX = 130;
+    game.startMove(1);
+    game.updateMovement(0.2);
+    expect(game.defenderX).toBeGreaterThan(140);
+    game.ball.x = game.defenderX + 20;
+    game.startCharge();
+    expect(game.currentTeam).toBe(1);
+    expect(game.charging).toBeFalse();
+    expect(game.shotCount).toBe(1);
+    game.stopCharge();
+    expect(game.shotInProgress).toBeFalse();
+    tick(2200);
+    expect(game.currentTeam).toBe(1);
+    expect(game.shotInProgress).toBeFalse();
+    game.startMove(1);
+    const x = game.playerX;
+    game.updateMovement(0.2);
+    expect(game.playerX).toBeGreaterThan(x);
+    game.startCharge();
+    game.chargePower = 18;
+    game.stopCharge();
+    expect(game.shotInProgress).toBeTrue();
+    game.nextTurn(true);
+    expect(game.shotCount).toBe(2);
+    expect(game.currentTeam).toBe(1);
+    expect(game.team1Players[0].shots).toBe(1);
+    game.ngOnDestroy();
+    tick(1500); // settle shot pose and power-button debounce
+  }));
+
+  it('does not repeat a defensive steal for a held power button or space key', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    game.defenderX = 400;
+    game.ball.x = 170;
+    game.ball.y = 620;
+    game.startCharge();
+    game.defenderX = 140;
+    game.ball.x = 170;
+    game.startCharge();
+    expect(game.currentTeam).toBe(2);
+    game.stopCharge();
+    game.keyDown(new KeyboardEvent('keydown', { code: 'Space' }));
+    expect(game.currentTeam).toBe(1);
+    game.keyDown(new KeyboardEvent('keydown', { code: 'Space', repeat: true }));
+    expect(game.charging).toBeFalse();
+    game.keyUp(new KeyboardEvent('keyup', { code: 'Space' }));
+    expect(game.shotInProgress).toBeFalse();
+    game.ngOnDestroy();
+  }));
+
   it('a steal replaces the human attempt without stealing an extra slot or charging the robbed player', fakeAsync(() => {
     const game = component as any;
     game.playWithComputer = true;
@@ -761,6 +848,22 @@ describe('GameComponent', () => {
     game.ngOnDestroy();
   }));
 
+  it('uses the selected 80% accuracy for a hard computer turn', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.difficulty = 'hard';
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    spyOn(Math, 'random').and.returnValue(0.79);
+    game.computerShoots();
+    tick(2200);
+    expect(game.team2Points).toBe(2);
+    tick(850);
+    tick(1500); // settle score banner
+    game.ngOnDestroy();
+  }));
+
   it('locks charge, aim and direct shooting controls throughout computer possession', fakeAsync(() => {
     const game = component as any;
     game.playWithComputer = true;
@@ -797,6 +900,27 @@ describe('GameComponent', () => {
     expect(draw.calls.mostRecent().args[1]).toBe(270);
     expect(scale).toHaveBeenCalledWith(-1, 1);
   });
+
+  it('keeps the human in defender pose while the black-shirt computer shoots', fakeAsync(() => {
+    const game = component as any;
+    const blackShirt = new Image();
+    Object.defineProperties(blackShirt, { naturalWidth: { value: 194 }, width: { value: 194 }, height: { value: 414 }, complete: { value: true } });
+    game.defenderImages.idle = blackShirt;
+    game.defenderImages.jump = blackShirt;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    spyOn(Math, 'random').and.returnValue(0.9);
+    game.computerShoots();
+    tick(1000);
+    expect(game.playerState).toBe('player_4');
+    const draw = spyOn(game.ctx, 'drawImage');
+    game.drawDefender(720);
+    expect(draw.calls.mostRecent().args[0]).toBe(blackShirt);
+    tick(1550);
+    game.ngOnDestroy();
+  }));
 
   it('finishes in exactly twenty slots after a steal and counts the extra computer attempt only', fakeAsync(() => {
     const game = component as any;
@@ -847,7 +971,8 @@ describe('GameComponent', () => {
     game.resetBallForNextShot();
     game.computerShoots();
     game.stopMove(1);
-    expect(game.movementDirection).toBe(1);
+    expect(game.computerMoving).toBeTrue();
+    expect(game.movementDirection).toBe(0);
     game.ngOnDestroy();
   }));
 
@@ -866,6 +991,22 @@ describe('GameComponent', () => {
     expect(game.shotInProgress).toBeTrue();
     expect(game.shotPoints).toBe(2);
     expect(game.ball.x).toBeCloseTo(game.getChargingBallPosition(720).x, 0);
+    game.ngOnDestroy();
+  }));
+
+  it('does not teleport the computer an extra drive after its rendered movement', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    game.turnStartedAt = Date.now() - 1200;
+    game.computerShoots();
+    game.updateMovement(0.8);
+    const positionBeforeRelease = game.playerX;
+    tick(1000);
+    expect(game.playerX).toBeGreaterThan(positionBeforeRelease);
+    expect(game.playerX).toBeLessThanOrEqual(200);
     game.ngOnDestroy();
   }));
 

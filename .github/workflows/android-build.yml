@@ -1,8 +1,6 @@
 name: Android AAB build (unsigned preflight)
 
 on:
-  push:
-    branches: [master]
   workflow_dispatch:
 
 permissions:

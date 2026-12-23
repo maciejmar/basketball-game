@@ -14,7 +14,7 @@ def run(**overrides):
         'head_branch': 'master',
         'event': 'push',
         'conclusion': 'success',
-        'path': '.github/workflows/android-build.yml@refs/heads/master',
+        'path': '.github/workflows/android-build-v119.yml@refs/heads/master',
         'repository': {'full_name': REPO},
         'head_repository': {'full_name': REPO},
     }
@@ -31,6 +31,7 @@ class UnsignedCiGateTests(unittest.TestCase):
             {'head_sha': 'b' * 40}, {'head_branch': 'play-preflight-v117-5'},
             {'event': 'workflow_dispatch'}, {'repository': {'full_name': 'other/repo'}},
             {'head_repository': {'full_name': 'other/repo'}},
+            {'path': '.github/workflows/android-build.yml@refs/heads/master'},
             {'path': '.github/workflows/other.yml@refs/heads/master'},
             {'conclusion': 'failure'}, {'conclusion': None},
         ):
@@ -53,7 +54,7 @@ class UnsignedCiGateTests(unittest.TestCase):
             return Response()
         self.assertFalse(require_unsigned_ci(REPO, SHA, 'test-token', opener))
         parsed = urlparse(captured['url'])
-        self.assertEqual(parsed.path, '/repos/maciejmar/basketball-game/actions/workflows/android-build.yml/runs')
+        self.assertEqual(parsed.path, '/repos/maciejmar/basketball-game/actions/workflows/android-build-v119.yml/runs')
         self.assertEqual(parse_qs(parsed.query)['head_sha'], [SHA])
         self.assertEqual(parse_qs(parsed.query)['branch'], ['master'])
         self.assertEqual(parse_qs(parsed.query)['event'], ['push'])

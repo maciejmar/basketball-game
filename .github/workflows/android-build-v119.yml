@@ -1,0 +1,81 @@
+name: Android AAB build (unsigned preflight)
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Install Android SDK 36
+        run: |
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Test Play release safety checks
+        run: python3 -m unittest discover -s scripts -p 'test_play_release.py' -v
+      - name: Install dependencies and build web app
+        run: |
+          npm ci
+          npm run build -- --configuration=production
+      - name: Run game tests in headless Chrome
+        run: |
+          printf '#!/bin/sh\nexec google-chrome --no-sandbox --disable-dev-shm-usage "$@"\n' > "$RUNNER_TEMP/chrome-headless"
+          chmod +x "$RUNNER_TEMP/chrome-headless"
+          if CHROME_BIN="$RUNNER_TEMP/chrome-headless" npm test -- --watch=false --browsers=ChromeHeadless --karma-config=karma.release.conf.cjs > "$RUNNER_TEMP/karma-test.log" 2>&1; then
+            echo 'Game tests passed.'
+          else
+            python3 scripts/report_game_test_failure.py "$RUNNER_TEMP/karma-test.log"
+            exit 1
+          fi
+      - name: Sync Android project
+        run: npx cap sync android
+      - name: Build unsigned AAB for preflight only
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon
+      - name: Verify the Android bundle and packaged artwork
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          import re
+          import zipfile
+          gradle = pathlib.Path('android/app/build.gradle').read_text()
+          assert re.search(r'\bversionCode\s+119\b', gradle)
+          bundle = pathlib.Path('android/app/build/outputs/bundle/release/app-release.aab')
+          assert bundle.stat().st_size > 0
+          with zipfile.ZipFile(bundle) as archive:
+              names = set(archive.namelist())
+              for name in ('base/assets/public/assets/defender_idle.png',
+                           'base/assets/public/assets/defender_jump.png',
+                           'base/assets/public/assets/net-swish.wav',
+                           'base/assets/public/assets/mock-basket-static.png',
+                           'base/assets/public/assets/mock-net-sway.png',
+                           'base/assets/public/assets/player_run_0.png',
+                           'base/assets/public/assets/player_run_1.png'):
+                  assert name in names, name
+          print('Version 119 AAB contains gameplay assets. UNSIGNED: NOT for Play upload.')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: basketball-shots-119-unsigned-preflight
+          path: android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7

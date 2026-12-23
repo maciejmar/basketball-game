@@ -6,6 +6,8 @@ import sys
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+UNSIGNED_WORKFLOW = 'android-build-v119.yml'
+
 
 def passed_unsigned_ci(runs, repo, sha):
     return any(
@@ -13,7 +15,7 @@ def passed_unsigned_ci(runs, repo, sha):
         and run.get('head_branch') == 'master'
         and run.get('event') == 'push'
         and run.get('conclusion') == 'success'
-        and run.get('path', '').split('@', 1)[0] == '.github/workflows/android-build.yml'
+        and run.get('path', '').split('@', 1)[0] == f'.github/workflows/{UNSIGNED_WORKFLOW}'
         and run.get('repository', {}).get('full_name') == repo
         and run.get('head_repository', {}).get('full_name') == repo
         for run in runs
@@ -22,7 +24,7 @@ def passed_unsigned_ci(runs, repo, sha):
 
 def require_unsigned_ci(repo, sha, token, opener=urlopen):
     query = urlencode({'head_sha': sha, 'branch': 'master', 'event': 'push', 'per_page': 100})
-    url = f'https://api.github.com/repos/{repo}/actions/workflows/android-build.yml/runs?{query}'
+    url = f'https://api.github.com/repos/{repo}/actions/workflows/{UNSIGNED_WORKFLOW}/runs?{query}'
     request = Request(url, headers={
         'Accept': 'application/vnd.github+json',
         'Authorization': 'Bearer ' + token,
