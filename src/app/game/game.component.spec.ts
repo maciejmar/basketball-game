@@ -221,6 +221,46 @@ describe('GameComponent', () => {
     game.ngOnDestroy();
   }));
 
+  it('schedules only one animation frame when draw is called repeatedly', () => {
+    const game = component as any;
+    const image = new Image();
+    for (const key of ['ballImage', 'basketUpImage', 'basketDownImage', 'targetImage',
+      'mockBasketUpImage', 'mockBasketDownImage', 'backgroundImage']) game[key] = image;
+    game.playerImages.player_4 = image;
+    game.animationFrameId = null;
+    const request = spyOn(window, 'requestAnimationFrame').and.returnValue(123);
+    game.draw(1016);
+    game.draw(1032);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels the pending animation frame and ignores draws after destruction', () => {
+    const game = component as any;
+    game.animationFrameId = 123;
+    const cancel = spyOn(window, 'cancelAnimationFrame');
+    const request = spyOn(window, 'requestAnimationFrame');
+    game.ngOnDestroy();
+    expect(cancel).toHaveBeenCalledOnceWith(123);
+    game.draw(1016);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite shared teams when storage returns after destruction', async () => {
+    const game = component as any;
+    const originalName = game.team1.name;
+    let finish!: (teams: any) => void;
+    const delayedTeams = new Promise<any>(resolve => { finish = resolve; });
+    spyOn(game.sqliteService, 'loadTeams').and.returnValue(delayedTeams);
+    const loading = game.loadTeams();
+    game.ngOnDestroy();
+    finish({
+      team1: { name: 'Stale team', players: [{ name: 'Stale player' }] },
+      team2: { name: 'Other stale team', players: [{ name: 'Other stale player' }] },
+    });
+    await loading;
+    expect(game.team1.name).toBe(originalName);
+  });
+
   it('renders the rim fixed while the lower net is a separately moving layer', async () => {
     const game = component as any;
     const staticBasket = new Image();

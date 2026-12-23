@@ -132,6 +132,13 @@ export class GameComponent implements OnInit, OnDestroy {
   };
   private ballHasBeenInMotion = false;
   private readonly audioInitHandler = () => this.initializeAudio();
+  private readonly resizeHandler = () => this.resizeCanvas();
+  private readonly animateFrame = (timestamp: number) => {
+    this.animationFrameId = null;
+    this.draw(timestamp);
+  };
+  private animationFrameId: number | null = null;
+  private destroyed = false;
   private readonly idleDribbleFloorOffset = 8;
   private readonly idleDribbleSpeed = 0.011;
 
@@ -195,7 +202,9 @@ export class GameComponent implements OnInit, OnDestroy {
       if (this.ctx) {
         this.resizeCanvas();
         await this.sqliteService.initializeDatabase(); // Initialize DB
+        if (this.destroyed) return;
         await this.loadTeams(); // Load teams after context is set
+        if (this.destroyed) return;
         this.startShotClock();
         this.initializeImagesAndSounds();
         this.initializeEventListeners();
@@ -209,6 +218,12 @@ export class GameComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.destroyed = true;
+    if (this.animationFrameId !== null) {
+      cancelAnimationFrame(this.animationFrameId);
+      this.animationFrameId = null;
+    }
+    window.removeEventListener('resize', this.resizeHandler);
     this.clearShotClock();
     if (this.computerTurnTimer) clearTimeout(this.computerTurnTimer);
     if (this.computerReleaseTimer) clearTimeout(this.computerReleaseTimer);
@@ -225,6 +240,7 @@ export class GameComponent implements OnInit, OnDestroy {
   async loadTeams() {
     try {
       const savedTeams = await this.sqliteService.loadTeams();
+      if (this.destroyed) return;
       if (savedTeams) {
         this.gameStateService.team1.name = savedTeams.team1.name;
         this.gameStateService.team1.players = savedTeams.team1.players.map((player: { name: string }) => ({
@@ -342,6 +358,7 @@ export class GameComponent implements OnInit, OnDestroy {
     let imagesLoaded = 0;
     images.forEach(img => {
       img.onload = () => {
+        if (this.destroyed) return;
         imagesLoaded++;
         console.log(`${img.src} loaded`);
         if (imagesLoaded === images.length) {
@@ -359,7 +376,7 @@ export class GameComponent implements OnInit, OnDestroy {
   }
 
   initializeEventListeners() {
-    window.addEventListener('resize', () => this.resizeCanvas());
+    window.addEventListener('resize', this.resizeHandler);
   }
 
   resizeCanvas() {
@@ -1189,6 +1206,7 @@ onCanvasClick(event: MouseEvent) {
   }
 
   draw(timestamp: number) {
+    if (this.destroyed) return;
     const velXThreshold = 0.01; // Adjusted threshold
     if (!this.ctx || !this.ballImage || !this.basketUpImage || !this.basketDownImage || !this.targetImage || !this.playerImages[this.playerState]
       || !this.mockBasketUpImage || !this.mockBasketDownImage || !this.backgroundImage) return;
@@ -1196,7 +1214,7 @@ onCanvasClick(event: MouseEvent) {
     const elapsed = (timestamp - this.lastTimestamp) * this.gameSpeed;
     this.lastTimestamp = timestamp;
   
-    requestAnimationFrame(this.draw.bind(this));
+    if (this.animationFrameId === null) this.animationFrameId = requestAnimationFrame(this.animateFrame);
   
     const canvasWidth = this.gameCanvas.nativeElement.width;
     const canvasHeight = this.gameCanvas.nativeElement.height;
