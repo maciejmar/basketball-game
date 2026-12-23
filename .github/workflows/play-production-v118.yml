@@ -1,0 +1,180 @@
+name: Publish Basketball Shots 118 to Google Play production
+
+on:
+  push:
+    tags: [play-production-v118, 'play-production-v118-retry-*']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: basketball-shots-play-production
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    environment: play-release
+    timeout-minutes: 60
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      MYAPP_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      MYAPP_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      MYAPP_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require this release commit to be the current master tip
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_release_tip.py
+      - name: Require successful unsigned CI for this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_unsigned_ci.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Require successful signed preflight for this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from urllib.parse import urlencode
+          from urllib.request import Request, urlopen
+
+          sha = os.environ['GITHUB_SHA']
+          repo = os.environ['GITHUB_REPOSITORY']
+          query = urlencode({'head_sha': sha, 'event': 'push', 'per_page': 100})
+          url = f'https://api.github.com/repos/{repo}/actions/workflows/play-v118-preflight.yml/runs?{query}'
+          request = Request(url, headers={
+              'Accept': 'application/vnd.github+json',
+              'Authorization': 'Bearer ' + os.environ['GITHUB_TOKEN'],
+          })
+          with urlopen(request, timeout=20) as response:
+              runs = json.load(response).get('workflow_runs', [])
+          if not any(run.get('head_sha') == os.environ['GITHUB_SHA'] and
+                     run.get('conclusion') == 'success' and
+                     run.get('event') == 'push' and
+                     run.get('repository', {}).get('full_name') == repo and
+                     run.get('head_repository', {}).get('full_name') == repo and
+                     run.get('path', '').split('@', 1)[0] == '.github/workflows/play-v118-preflight.yml'
+                     for run in runs):
+              raise SystemExit('Refusing to publish: no successful signed preflight for this commit.')
+          print('Signed no-upload preflight passed for the exact release commit.')
+          PY
+      - name: Test Play release safety checks
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Require production credentials and version 118
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+          required = ('ANDROID_KEYSTORE_BASE64', 'MYAPP_RELEASE_STORE_PASSWORD',
+                      'MYAPP_RELEASE_KEY_ALIAS', 'MYAPP_RELEASE_KEY_PASSWORD',
+                      'PLAY_SERVICE_ACCOUNT_JSON')
+          absent = [name for name in required if not os.environ.get(name)]
+          if absent:
+              raise SystemExit('Missing play-release environment secrets: ' + ', '.join(absent))
+          gradle = pathlib.Path('android/app/build.gradle').read_text()
+          if not re.search(r'\bversionCode\s+118\b', gradle):
+              raise SystemExit('Refusing to publish: expected versionCode 118')
+          signing_env = pathlib.Path('.env')
+          signing_env.write_text('BASKETBALL_KEYSTORE_BASE64=' + os.environ['ANDROID_KEYSTORE_BASE64'] + '\n')
+          signing_env.chmod(0o600)
+          print('Version 118 and credential presence confirmed. Signing data kept out of Git.')
+          PY
+      - name: Install Android SDK 36
+        run: |
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          "$sdkmanager" 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Check Google Play version codes before build
+        run: |
+          python3 -m pip install 'google-api-python-client>=2,<3' 'google-auth>=2,<3'
+          python3 scripts/play_release.py preflight
+      - name: Build web app and synchronize Android
+        run: |
+          npm ci
+          npm run build -- --configuration=production
+          npx cap sync android
+      - name: Build and verify signed version 118 bundle
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon
+          jarsigner -verify -verbose app/build/outputs/bundle/release/app-release.aab | grep -F 'jar verified.'
+      - name: Match AAB signer to the registered Play upload key
+        run: python3 scripts/check_upload_cert.py android/app/build/outputs/bundle/release/app-release.aab
+      - name: Confirm gameplay artwork is in the signed AAB
+        run: |
+          python3 - <<'PY'
+          import zipfile
+          path = 'android/app/build/outputs/bundle/release/app-release.aab'
+          with zipfile.ZipFile(path) as bundle:
+              for name in ('base/assets/public/assets/defender_idle.png',
+                           'base/assets/public/assets/defender_jump.png',
+                           'base/assets/public/assets/net-swish.wav',
+                           'base/assets/public/assets/mock-basket-static.png',
+                           'base/assets/public/assets/mock-net-sway.png',
+                           'base/assets/public/assets/player_run_0.png',
+                           'base/assets/public/assets/player_run_1.png'):
+                  if name not in bundle.namelist():
+                      raise SystemExit('Missing gameplay asset: ' + name)
+          print('Signed bundle includes gameplay assets.')
+          PY
+      - name: Recheck current master tip before publication
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_release_tip.py
+      - name: Publish to production and verify track readback
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from scripts.play_release import main
+          sys.argv = ['play_release.py', 'publish', 'android/app/build/outputs/bundle/release/app-release.aab']
+          try:
+              main()
+          except Exception as error:
+              status = getattr(getattr(error, 'resp', None), 'status', None)
+              detail = f' HTTP {status}' if isinstance(status, int) else ''
+              try:
+                  payload = json.loads(getattr(error, 'content', b'{}'))
+                  reason = payload.get('error', {}).get('errors', [{}])[0].get('reason', '')
+                  if not reason:
+                      reason = payload.get('error', {}).get('details', [{}])[0].get('reason', '')
+                  message = payload.get('error', {}).get('message', '')
+              except (ValueError, KeyError, IndexError, TypeError):
+                  reason = ''
+                  message = ''
+              if re.fullmatch(r'[A-Za-z_]{1,60}', reason):
+                  detail += f' reason={reason}'
+              for name in ('ANDROID_KEYSTORE_BASE64', 'MYAPP_RELEASE_STORE_PASSWORD',
+                           'MYAPP_RELEASE_KEY_ALIAS', 'MYAPP_RELEASE_KEY_PASSWORD',
+                           'PLAY_SERVICE_ACCOUNT_JSON'):
+                  secret = os.environ.get(name, '')
+                  if secret:
+                      message = message.replace(secret, '[redacted]')
+              message = re.sub(r'https?://\S+|[\w.+-]+@[\w.-]+|[A-Za-z0-9+/=]{32,}', '[redacted]', message)
+              message = re.sub(r'[^A-Za-z0-9 .,:;_()/+-]', ' ', message).strip()[:300]
+              print(f'::error::Play publish failed: {type(error).__name__}{detail}', flush=True)
+              if message:
+                  print(f'::error::Play API message (redacted): {message}', flush=True)
+              raise SystemExit(1)
+          PY

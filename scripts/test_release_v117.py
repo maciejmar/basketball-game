@@ -15,10 +15,9 @@ class Release117ConfigurationTests(unittest.TestCase):
         self.assertGreaterEqual(tuple(map(int, installed.split('.'))), (7, 6, 11))
         self.assertEqual(installed, core)
 
-    def test_android_bundle_uses_version_117(self):
-        gradle = (ROOT / 'android' / 'app' / 'build.gradle').read_text()
-        self.assertRegex(gradle, r'\bversionCode\s+117\b')
-        self.assertRegex(gradle, r'\bversionName\s+"117"')
+    def test_historical_preflight_checks_version_117(self):
+        workflow = (WORKFLOWS / 'play-v117-preflight.yml').read_text()
+        self.assertIn('versionCode 117', workflow)
         manifest = (ROOT / 'android' / 'app' / 'src' / 'main' / 'AndroidManifest.xml').read_text()
         self.assertIn('android:screenOrientation="landscape"', manifest)
 
@@ -47,13 +46,10 @@ class Release117ConfigurationTests(unittest.TestCase):
         self.assertLess(workflow.index('Require successful signed preflight'),
                         workflow.index('Publish to production and verify track readback'))
 
-    def test_audit_and_unsigned_build_target_117(self):
+    def test_historical_audit_targets_117(self):
         audit = (WORKFLOWS / 'play-v117-track-audit.yml').read_text()
-        unsigned = (WORKFLOWS / 'android-build.yml').read_text()
         self.assertIn("'play-track-audit-v117-*'", audit)
         self.assertIn('from scripts.play_release import PACKAGE, SCOPE, VERSION', audit)
-        self.assertIn(r'\bversionCode\s+117\b', unsigned)
-        self.assertIn('basketball-shots-117-unsigned-preflight', unsigned)
 
     def test_unsigned_ci_reports_game_test_failure_without_private_logs(self):
         unsigned = (WORKFLOWS / 'android-build.yml').read_text()

@@ -10,9 +10,18 @@ from scripts.play_release import VERSION, publish, validate_version
 
 class VersionPreflightTests(unittest.TestCase):
     def test_accepts_117_after_production_116(self):
-        self.assertEqual(VERSION, 117)
         tracks = [{'track': 'production', 'releases': [{'status': 'completed', 'versionCodes': ['116']}]}]
         self.assertEqual(validate_version(tracks, 117), 116)
+
+    def test_accepts_118_after_production_117(self):
+        self.assertEqual(VERSION, 118)
+        tracks = [{'track': 'production', 'releases': [{'status': 'completed', 'versionCodes': ['117']}]}]
+        self.assertEqual(validate_version(tracks, VERSION), 117)
+
+    def test_rejects_118_when_a_track_already_uses_it(self):
+        tracks = [{'track': 'internal', 'releases': [{'versionCodes': ['118']}]}]
+        with self.assertRaisesRegex(ValueError, '118'):
+            validate_version(tracks, VERSION)
 
     def test_rejects_117_when_another_track_already_uses_it(self):
         tracks = [
@@ -29,15 +38,15 @@ class VersionPreflightTests(unittest.TestCase):
 
 
 class PublishingTests(unittest.TestCase):
-    def publisher(self, uploaded_code=117):
+    def publisher(self, uploaded_code=118):
         api = mock.MagicMock()
         api.edits().insert().execute.side_effect = [{'id': 'upload-edit'}, {'id': 'readback-edit'}]
         api.edits().tracks().list().execute.return_value = {
-            'tracks': [{'track': 'production', 'releases': [{'versionCodes': ['116']}]}]
+            'tracks': [{'track': 'production', 'releases': [{'versionCodes': ['117']}]}]
         }
         api.edits().bundles().upload().execute.return_value = {'versionCode': uploaded_code}
         api.edits().tracks().get().execute.return_value = {
-            'releases': [{'versionCodes': ['117'], 'status': 'completed'}]
+            'releases': [{'versionCodes': ['118'], 'status': 'completed'}]
         }
         return api
 
@@ -49,15 +58,16 @@ class PublishingTests(unittest.TestCase):
         api.edits().tracks().update.assert_called_once()
         self.assertEqual(api.edits().tracks().update.call_args.kwargs['track'], 'production')
         release = api.edits().tracks().update.call_args.kwargs['body']['releases'][0]
-        self.assertEqual(release['versionCodes'], ['117'])
-        self.assertIn('punkty', release['releaseNotes'][0]['text'].lower())
+        self.assertEqual(release['versionCodes'], ['118'])
+        self.assertEqual(release['name'], '118')
+        self.assertIn('przechwyty', release['releaseNotes'][0]['text'].lower())
         api.edits().commit.assert_called_once()
         self.assertEqual(api.edits().tracks().get.call_args.kwargs['track'], 'production')
 
     def test_wrong_uploaded_version_does_not_commit(self):
-        api = self.publisher(uploaded_code=116)
+        api = self.publisher(uploaded_code=117)
         with mock.patch.dict(sys.modules, {'googleapiclient.http': SimpleNamespace(MediaFileUpload=lambda *a, **k: object())}):
-            with self.assertRaisesRegex(ValueError, '116'):
+            with self.assertRaisesRegex(ValueError, '117'):
                 publish(api, 'signed.aab')
         api.edits().commit.assert_not_called()
         api.edits().delete.assert_called_once()

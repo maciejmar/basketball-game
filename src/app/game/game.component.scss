@@ -376,6 +376,18 @@ canvas {
   color: rgba(255, 255, 255, 0.72);
 }
 
+.clean-streak-highlight {
+  width: 100%;
+  padding: 12px 16px;
+  border: 1px solid rgba(255, 209, 102, 0.8);
+  border-radius: 12px;
+  background: rgba(255, 209, 102, 0.14);
+  font: 700 1.15rem 'Acme', sans-serif;
+  color: #ffe7a0;
+  text-align: center;
+  box-shadow: 0 0 18px rgba(255, 209, 102, 0.25);
+}
+
 .go-summary-btn {
   font-family: 'Acme', sans-serif;
   font-size: 1.3rem;

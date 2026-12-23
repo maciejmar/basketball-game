@@ -67,6 +67,39 @@ describe('GameComponent', () => {
     game.ngOnDestroy();
   }));
 
+  it('telegraphs the defender jump with a crouch and landing recovery that cannot block', fakeAsync(() => {
+    const game = component as any;
+    const defender = new Image();
+    Object.defineProperties(defender, { naturalWidth: { value: 100 }, width: { value: 100 }, height: { value: 100 }, complete: { value: true } });
+    game.defenderImages.idle = defender;
+    game.defenderImages.jump = defender;
+    const draw = spyOn(game.ctx, 'drawImage');
+    game.resetBallForNextShot();
+    const start = Date.now();
+    game.turnStartedAt = start - 1000; // visible wind-up
+    game.chargePower = 18;
+    game.shoot();
+    game.ball.x = 160;
+    game.ball.y = 465;
+    game.drawDefender(720);
+    const windupY = draw.calls.mostRecent().args[2] as number;
+    game.turnStartedAt = start - 500;
+    draw.calls.reset();
+    game.drawDefender(720);
+    expect(windupY).toBeGreaterThan(draw.calls.mostRecent().args[2] as number);
+    game.turnStartedAt = start - 1000;
+    game.checkDefenderBlock();
+    expect(game.shotBlocked).toBeFalse();
+    game.turnStartedAt = start - 1300;
+    draw.calls.reset();
+    game.drawDefender(720);
+    expect(draw.calls.mostRecent().args[2] as number).toBeLessThan(windupY);
+    game.checkDefenderBlock();
+    expect(game.shotBlocked).toBeTrue();
+    tick(500);
+    game.ngOnDestroy();
+  }));
+
   it('a pursuing defender blocks at his current position rather than his starting position', fakeAsync(() => {
     const game = component as any;
     game.resetBallForNextShot();
@@ -136,6 +169,151 @@ describe('GameComponent', () => {
     expect(game.team1Players[0].shots).toBe(1);
     game.ngOnDestroy();
   }));
+
+  it('plays the net sound once when a ball enters the basket, never on a miss', fakeAsync(() => {
+    const game = component as any;
+    const net = new Audio();
+    const score = new Audio();
+    game.netSound = net;
+    game.scoreSound = score;
+    const play = spyOn(game, 'playSound');
+    game.resetBallForNextShot();
+    game.chargePower = 18;
+    game.shoot();
+    game.ball.x = 300;
+    game.ball.y = 300;
+    game.ball.velY = 2;
+    game.checkBasket();
+    expect(play).not.toHaveBeenCalled();
+    game.ball.x = 1050;
+    game.checkBasket();
+    game.checkBasket();
+    expect(play.calls.allArgs().filter((args: unknown[]) => args[0] === net).length).toBe(1);
+    expect(play.calls.allArgs().filter((args: unknown[]) => args[0] === score).length).toBe(1);
+    tick(4000);
+    game.ngOnDestroy();
+  }));
+
+  it('lets a made ball exit the net before the net sways, then clears the sway on the next turn', fakeAsync(() => {
+    const game = component as any;
+    const image = new Image();
+    for (const key of ['ballImage', 'basketUpImage', 'basketDownImage', 'targetImage',
+      'mockBasketUpImage', 'mockBasketDownImage', 'backgroundImage']) game[key] = image;
+    game.playerImages.player_4 = image;
+    spyOn(game.ctx, 'drawImage');
+    spyOn(window, 'requestAnimationFrame');
+    game.resetBallForNextShot();
+    game.chargePower = 18;
+    game.shoot();
+    game.ball.x = 1050;
+    game.ball.y = 300;
+    game.ball.velY = 2;
+    game.checkBasket();
+    game.draw(1016);
+    expect(game.netSwayStartedAt).toBeNull();
+    tick(400);
+    game.draw(1032);
+    expect(game.ball.y).toBeGreaterThan(game.basket.y + 110);
+    expect(game.netSwayStartedAt).not.toBeNull();
+    tick(1500);
+    expect(game.netSwayStartedAt).toBeNull();
+    tick(2200);
+    game.ngOnDestroy();
+  }));
+
+  it('renders the rim fixed while the lower net is a separately moving layer', async () => {
+    const game = component as any;
+    const staticBasket = new Image();
+    staticBasket.src = 'assets/mock-basket-static.png';
+    const net = new Image();
+    net.src = 'assets/mock-net-sway.png';
+    await Promise.all([staticBasket.decode(), net.decode()]);
+    const image = new Image();
+    for (const key of ['ballImage', 'basketUpImage', 'basketDownImage', 'targetImage',
+      'mockBasketUpImage', 'mockBasketDownImage', 'backgroundImage']) game[key] = image;
+    game.playerImages.player_4 = image;
+    game.mockBasketStaticImage = staticBasket;
+    game.mockNetSwayImage = net;
+    const draw = spyOn(game.ctx, 'drawImage');
+    spyOn(window, 'requestAnimationFrame');
+    game.netSwayStartedAt = Date.now() - 150;
+    game.draw(1016);
+    const staticDraw = draw.calls.allArgs().find((args: unknown[]) => args[0] === staticBasket);
+    const netDraws = draw.calls.allArgs().filter((args: unknown[]) => args[0] === net);
+    expect(staticDraw).toBeDefined();
+    expect(netDraws.length).toBeGreaterThan(1);
+    expect(netDraws.some((args: unknown[]) => args[5] !== staticDraw![1])).toBeTrue();
+  });
+
+  it('recognizes a narrow release window only on a real descending make, with one net sound', fakeAsync(() => {
+    const game = component as any;
+    const net = new Audio();
+    const score = new Audio();
+    game.netSound = net;
+    game.scoreSound = score;
+    const play = spyOn(game, 'playSound');
+    game.resetBallForNextShot();
+    game.chargePower = 27.7;
+    game.angle = 65;
+    game.shoot();
+    game.ball.x = 1050;
+    game.ball.y = 300;
+    game.ball.velY = -2;
+    game.checkBasket();
+    expect(game.cleanStreak).toBe(0);
+    game.ball.velY = 2;
+    game.checkBasket();
+    expect(game.cleanStreak).toBe(1);
+    expect(game.team1Points).toBe(3);
+    expect(game.lastShotClean).toBeTrue();
+    expect(play.calls.allArgs().filter((args: unknown[]) => args[0] === net).length).toBe(1);
+    tick(3100);
+    game.ngOnDestroy();
+  }));
+
+  it('keeps team clean streaks across opponents but a missed shot resets only the shooter streak', fakeAsync(() => {
+    const game = component as any;
+    game.resetBallForNextShot();
+    const make = () => {
+      game.chargePower = 27.7;
+      game.angle = 65;
+      game.shoot();
+      game.ball.x = 1050;
+      game.ball.y = 300;
+      game.ball.velY = 2;
+      game.checkBasket();
+      tick(3100);
+    };
+    make();
+    expect(game.cleanStreak).toBe(0); // now the other team's turn
+    game.nextTurn(true);
+    make();
+    expect(game.cleanStreaks[0]).toBe(2);
+    expect(game.team1Points).toBe(6);
+    game.chargePower = 27.7;
+    game.angle = 65;
+    game.shoot();
+    game.nextTurn(true); // team 2 missed; team 1's streak survives
+    expect(game.cleanStreak).toBe(2);
+    expect(game.matchCleanStreak.count).toBe(2);
+    game.chargePower = 18;
+    game.shoot();
+    game.nextTurn(true); // team 1 missed; its streak ends
+    expect(game.cleanStreaks[0]).toBe(0);
+    game.ngOnDestroy();
+  }));
+
+  it('highlights the best clean streak on the match end screen without changing score', () => {
+    const game = component as any;
+    game.bestCleanStreaks = [3, 1];
+    game.showMatchEnd = true;
+    fixture.detectChanges();
+    const highlight = fixture.nativeElement.querySelector('.clean-streak-highlight');
+    expect(highlight?.textContent).toContain(game.team1.name);
+    expect(highlight?.textContent).toContain('3');
+    expect(game.team1Points).toBe(0);
+    expect(game.team2Points).toBe(0);
+  });
 
   it('awards three points for a make from the untouched starting spot even without a top exit', fakeAsync(() => {
     const game = component as any;
@@ -259,6 +437,39 @@ describe('GameComponent', () => {
     expect(game.playerX).toBe(stoppedAt);
     game.ngOnDestroy();
   }));
+
+  it('alternates running-leg frames in either direction and restores the idle pose on stop', async () => {
+    const game = component as any;
+    const idle = new Image();
+    idle.src = 'assets/player_4.png';
+    const run0 = new Image();
+    run0.src = 'assets/player_run_0.png';
+    const run1 = new Image();
+    run1.src = 'assets/player_run_1.png';
+    await Promise.all([idle.decode(), run0.decode(), run1.decode()]);
+    const image = new Image();
+    for (const key of ['ballImage', 'basketUpImage', 'basketDownImage', 'targetImage',
+      'mockBasketUpImage', 'mockBasketDownImage', 'backgroundImage']) game[key] = image;
+    game.playerImages.player_4 = idle;
+    game.runImages = [run0, run1];
+    game.lastTimestamp = 1000;
+    const draw = spyOn(game.ctx, 'drawImage');
+    spyOn(window, 'requestAnimationFrame');
+    const scale = spyOn(game.ctx, 'scale').and.callThrough();
+    game.startMove(1);
+    game.draw(1016);
+    expect(draw.calls.allArgs().some((args: unknown[]) => args[0] === run0 || args[0] === run1)).toBeTrue();
+    draw.calls.reset();
+    game.startMove(-1);
+    game.draw(1136);
+    expect(draw.calls.allArgs().some((args: unknown[]) => args[0] === run0 || args[0] === run1)).toBeTrue();
+    expect(scale).toHaveBeenCalledWith(-1, 1);
+    draw.calls.reset();
+    game.stopMove(-1);
+    game.draw(1152);
+    expect(draw.calls.allArgs().some((args: unknown[]) => args[0] === idle)).toBeTrue();
+    expect(draw.calls.allArgs().some((args: unknown[]) => args[0] === run0 || args[0] === run1)).toBeFalse();
+  });
 
   it('shows the shot value changing from three to two after movement', fakeAsync(() => {
     const game = component as any;
@@ -414,9 +625,272 @@ describe('GameComponent', () => {
     game.ngOnDestroy();
   }));
 
+  it('transfers a dribbled ball to the computer when the human approaches a guarding defender', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.resetBallForNextShot();
+    game.turnStartedAt = Date.now(); // defender's hands are down
+    game.ball.x = game.defenderX + 50;
+    game.ball.y = 680;
+    game.startMove(1);
+    game.updateMovement(1);
+    expect(game.currentTeam).toBe(2);
+    expect(game.shotCount).toBe(0);
+    expect(game.team1Players[0].shots).toBe(0);
+    expect(game.playerX).toBeGreaterThan(110);
+    game.ngOnDestroy();
+  }));
+
+  it('does not steal when the ball is away from the defender despite the shooter approaching', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.resetBallForNextShot();
+    game.turnStartedAt = Date.now();
+    game.ball.x = 500;
+    game.ball.y = 50;
+    game.startMove(1);
+    game.updateMovement(1);
+    expect(game.currentTeam).toBe(1);
+    expect(game.shotCount).toBe(0);
+    game.ngOnDestroy();
+  }));
+
+  it('a steal replaces the human attempt without stealing an extra slot or charging the robbed player', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.resetBallForNextShot();
+    game.turnStartedAt = Date.now();
+    game.ball.x = game.defenderX + 50;
+    game.ball.y = 680;
+    game.startMove(1);
+    game.updateMovement(1);
+    game.nextTurn(true);
+    expect(game.shotCount).toBe(1);
+    expect(game.team1Players[0].shots).toBe(0);
+    expect(game.team2Players[0].shots).toBe(1);
+    expect(game.currentTeam).toBe(2); // the next scheduled slot is still the computer's
+    game.nextTurn(true);
+    expect(game.shotCount).toBe(2);
+    expect(game.team2Players[0].shots).toBe(2);
+    expect(game.currentTeam).toBe(1);
+    expect(game.currentPlayerIndex).toBe(1);
+    game.ngOnDestroy();
+  }));
+
+  it('makes a computer release on a roll below 40% after visible flight', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    spyOn(Math, 'random').and.returnValue(0.39);
+    game.computerShoots();
+    tick(1000);
+    expect(game.shotInProgress).toBeTrue();
+    expect(game.team2Points).toBe(0);
+    tick(1199);
+    expect(game.team2Points).toBe(0);
+    tick(1);
+    expect(game.team2Points).toBe(2);
+    expect(game.team2Players[0].points).toBe(2);
+    tick(850);
+    expect(game.currentTeam).toBe(1);
+    expect(game.team2Players[0].shots).toBe(1);
+    tick(1500); // settle the score banner
+    game.ngOnDestroy();
+  }));
+
+  it('misses on a roll at the 40% boundary even if physics touches the hoop', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    spyOn(Math, 'random').and.returnValue(0.4);
+    game.computerShoots();
+    tick(1000);
+    game.ball.x = 1050;
+    game.ball.y = 300;
+    game.ball.velY = 2;
+    game.checkBasket();
+    expect(game.team2Points).toBe(0);
+    tick(1600);
+    expect(game.team2Points).toBe(0);
+    expect(game.team2Players[0].shots).toBe(1);
+    expect(game.currentTeam).toBe(1);
+    game.ngOnDestroy();
+  }));
+
+  it('locks charge, aim and direct shooting controls throughout computer possession', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    game.userInteracted = true;
+    game.keyDown(new KeyboardEvent('keydown', { code: 'ArrowUp' }));
+    game.keyDown(new KeyboardEvent('keydown', { code: 'Space' }));
+    game.startAngleCharge();
+    game.startCharge();
+    game.chargePower = 12;
+    game.shoot();
+    expect(game.angleCharging).toBeFalse();
+    expect(game.charging).toBeFalse();
+    expect(game.shotInProgress).toBeFalse();
+    game.ngOnDestroy();
+  }));
+
+  it('renders the stealing defender as the computer ball carrier facing the basket', async () => {
+    const game = component as any;
+    const defender = new Image();
+    defender.src = 'assets/defender_idle.png';
+    await defender.decode();
+    game.playWithComputer = true;
+    game.currentTeam = 2;
+    game.playerX = 270;
+    game.defenderX = 90;
+    game.defenderImages.idle = defender;
+    const draw = spyOn(game.ctx, 'drawImage');
+    const scale = spyOn(game.ctx, 'scale').and.callThrough();
+    game.drawDefender(720);
+    expect(draw.calls.mostRecent().args[0]).toBe(defender);
+    expect(draw.calls.mostRecent().args[1]).toBe(270);
+    expect(scale).toHaveBeenCalledWith(-1, 1);
+  });
+
+  it('finishes in exactly twenty slots after a steal and counts the extra computer attempt only', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.resetBallForNextShot();
+    game.turnStartedAt = Date.now();
+    game.ball.x = game.defenderX + 50;
+    game.ball.y = 680;
+    game.startMove(1);
+    game.updateMovement(1);
+    for (let slot = 0; slot < 20; slot++) game.nextTurn(true);
+    expect(game.shotCount).toBe(20);
+    expect(game.showMatchEnd).toBeTrue();
+    expect(game.team1Players.reduce((n: number, p: any) => n + p.shots, 0)).toBe(9);
+    expect(game.team2Players.reduce((n: number, p: any) => n + p.shots, 0)).toBe(11);
+    game.ngOnDestroy();
+  }));
+
+  it('credits a stolen-ball make to the defender and then gives the scheduled computer slot', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.resetBallForNextShot();
+    game.turnStartedAt = Date.now();
+    spyOn(Math, 'random').and.returnValue(0);
+    game.ball.x = game.defenderX + 50;
+    game.ball.y = 680;
+    game.startMove(1);
+    game.updateMovement(1);
+    tick(2000); // recover the ball, move past the human, release
+    expect(game.shotInProgress).toBeTrue();
+    expect(game.team1Points).toBe(0);
+    tick(1200);
+    expect(game.team2Points).toBe(2);
+    expect(game.team2Players[0].points).toBe(2);
+    tick(850);
+    expect(game.shotCount).toBe(1);
+    expect(game.currentTeam).toBe(2);
+    expect(game.team1Players[0].shots).toBe(0);
+    tick(1500); // finish the score banner without triggering another release
+    game.ngOnDestroy();
+  }));
+
+  it('ignores a late human movement release while the computer is driving', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    game.computerShoots();
+    game.stopMove(1);
+    expect(game.movementDirection).toBe(1);
+    game.ngOnDestroy();
+  }));
+
+  it('lets scheduled computer offense pass a vulnerable human defender before shooting', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    game.turnStartedAt = Date.now() - 200;
+    spyOn(Math, 'random').and.returnValue(0.8);
+    game.computerShoots();
+    tick(1000);
+    expect(game.hasPassedDefender).toBeTrue();
+    expect(game.playerX).toBeGreaterThan(110);
+    expect(game.shotInProgress).toBeTrue();
+    expect(game.shotPoints).toBe(2);
+    expect(game.ball.x).toBeCloseTo(game.getChargingBallPosition(720).x, 0);
+    game.ngOnDestroy();
+  }));
+
+  it('animates the computer ball toward the basket before resolving the roll', fakeAsync(() => {
+    const game = component as any;
+    const image = new Image();
+    for (const key of ['ballImage', 'basketUpImage', 'basketDownImage', 'targetImage',
+      'mockBasketUpImage', 'mockBasketDownImage', 'backgroundImage']) game[key] = image;
+    game.playerImages.player_4 = image;
+    game.playerImages.player_3 = image;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    spyOn(Math, 'random').and.returnValue(0);
+    spyOn(window, 'requestAnimationFrame');
+    spyOn(game.ctx, 'drawImage');
+    game.computerShoots();
+    tick(1000);
+    const releaseX = game.ball.x;
+    tick(600);
+    game.draw(1016);
+    expect(game.ball.x).toBeGreaterThan(releaseX);
+    expect(game.ball.x).toBeLessThan(1050);
+    expect(game.team2Points).toBe(0);
+    game.ngOnDestroy();
+  }));
+
+  it('does not let a stale computer score banner callback alter a later turn', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    spyOn(Math, 'random').and.returnValue(0);
+    game.computerShoots();
+    tick(2200);
+    game.nextTurn(true);
+    game.displayScoreText = true; // a newer turn has its own score display
+    tick(1500);
+    expect(game.displayScoreText).toBeTrue();
+    game.ngOnDestroy();
+  }));
+
+  it('clears the computer score banner when its turn ends', fakeAsync(() => {
+    const game = component as any;
+    game.playWithComputer = true;
+    game.shotCount = 1;
+    game.currentTeam = 2;
+    game.resetBallForNextShot();
+    spyOn(Math, 'random').and.returnValue(0);
+    game.computerShoots();
+    tick(2200);
+    expect(game.displayScoreText).toBeTrue();
+    tick(850);
+    expect(game.currentTeam).toBe(1);
+    expect(game.displayScoreText).toBeFalse();
+    tick(1150);
+    game.ngOnDestroy();
+  }));
+
   it('cancels a delayed computer shot if the team has already changed', fakeAsync(() => {
     const game = component as any;
     game.playWithComputer = true;
+    game.shotCount = 1; // computer's scheduled slot
     game.currentTeam = 2;
     game.resetBallForNextShot();
     game.computerShoots();

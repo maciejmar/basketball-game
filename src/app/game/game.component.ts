@@ -48,12 +48,15 @@ export class GameComponent implements OnInit, OnDestroy {
   private targetImage: HTMLImageElement | null = null;
   private mockBasketUpImage: HTMLImageElement | null = null;
   private mockBasketDownImage: HTMLImageElement | null = null;
+  private mockBasketStaticImage: HTMLImageElement | null = null;
+  private mockNetSwayImage: HTMLImageElement | null = null;
   private backgroundImage: HTMLImageElement | null = null;
   private playerImages: { [key: string]: HTMLImageElement | null } = {
     player_2: null,
     player_3: null,
     player_4: null,
   };
+  private runImages: HTMLImageElement[] = [];
   private playerState: 'player_2' | 'player_3' | 'player_4' = 'player_4';
   private shaking = false;
   private shakeAmplitude = 10;
@@ -67,6 +70,7 @@ export class GameComponent implements OnInit, OnDestroy {
   private bounceSound: HTMLAudioElement | null = null;
   private rimSound: HTMLAudioElement | null = null;
   private scoreSound: HTMLAudioElement | null = null;
+  private netSound: HTMLAudioElement | null = null;
   private activeSoundEffects = new Set<HTMLAudioElement>();
   private resetPending = false;
   private userInteracted = false;
@@ -101,8 +105,27 @@ export class GameComponent implements OnInit, OnDestroy {
   private shotClockDeadline = 0;
   private turnStartedAt = 0;
   private turnSequence = 0;
+  private computerTurnTimer: ReturnType<typeof setTimeout> | null = null;
+  private computerReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+  private computerResultTimer: ReturnType<typeof setTimeout> | null = null;
+  private computerPoseTimer: ReturnType<typeof setTimeout> | null = null;
+  private computerFlight: { x: number; y: number; startedAt: number; made: boolean } | null = null;
+  private scoreFallStartedAt: number | null = null;
+  private scoreFallFromY = 0;
+  private netSwayStartedAt: number | null = null;
+  private computerMoving = false;
   private defenderJumpUntil = 0;
   private shotBlocked = false;
+  private cleanRelease = false;
+  public lastShotClean = false;
+  private cleanStreaks: [number, number] = [0, 0];
+  private bestCleanStreaks: [number, number] = [0, 0];
+  get cleanStreak(): number { return this.cleanStreaks[this.currentTeam - 1]; }
+  get matchCleanStreak(): { name: string; count: number } | null {
+    const [first, second] = this.bestCleanStreaks;
+    if (!first && !second) return null;
+    return first >= second ? { name: this.team1.name, count: first } : { name: this.team2.name, count: second };
+  }
   private defenderImages: { [key: string]: HTMLImageElement | null } = {
     idle: null,
     jump: null,
@@ -187,6 +210,10 @@ export class GameComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     this.clearShotClock();
+    if (this.computerTurnTimer) clearTimeout(this.computerTurnTimer);
+    if (this.computerReleaseTimer) clearTimeout(this.computerReleaseTimer);
+    if (this.computerResultTimer) clearTimeout(this.computerResultTimer);
+    if (this.computerPoseTimer) clearTimeout(this.computerPoseTimer);
     if (this.shotTimer) {
       clearTimeout(this.shotTimer);
       this.shotTimer = null;
@@ -259,6 +286,11 @@ export class GameComponent implements OnInit, OnDestroy {
     this.mockBasketDownImage = new Image();
     this.mockBasketDownImage.src = 'assets/mock-basket-down.png';
 
+    this.mockBasketStaticImage = new Image();
+    this.mockBasketStaticImage.src = 'assets/mock-basket-static.png';
+    this.mockNetSwayImage = new Image();
+    this.mockNetSwayImage.src = 'assets/mock-net-sway.png';
+
     this.targetImage = new Image();
     this.targetImage.src = 'assets/target.png';
 
@@ -270,6 +302,12 @@ export class GameComponent implements OnInit, OnDestroy {
 
     this.playerImages['player_4'] = new Image();
     this.playerImages['player_4'].src = 'assets/player_4.png';
+
+    this.runImages = ['assets/player_run_0.png', 'assets/player_run_1.png'].map(src => {
+      const image = new Image();
+      image.src = src;
+      return image;
+    });
 
     this.defenderImages['idle'] = new Image();
     this.defenderImages['idle']!.src = 'assets/defender_idle.png';
@@ -286,12 +324,15 @@ export class GameComponent implements OnInit, OnDestroy {
       this.ballImage,
       this.mockBasketUpImage,
       this.mockBasketDownImage,
+      this.mockBasketStaticImage,
+      this.mockNetSwayImage,
       this.basketUpImage,
       this.basketDownImage,
       this.targetImage,
       this.playerImages['player_2'],
       this.playerImages['player_3'],
       this.playerImages['player_4'],
+      ...this.runImages,
       this.defenderImages['idle'],
       this.defenderImages['jump'],
       this.infoIconImage,
@@ -342,7 +383,8 @@ export class GameComponent implements OnInit, OnDestroy {
       this.bounceSound = new Audio('assets/bounce.ogg');
       this.rimSound = new Audio('assets/rim.ogg');
       this.scoreSound = new Audio('assets/score.ogg');
-      [this.swooshSound, this.bounceSound, this.rimSound, this.scoreSound].forEach(sound => {
+      this.netSound = new Audio('assets/net-swish.wav');
+      [this.swooshSound, this.bounceSound, this.rimSound, this.scoreSound, this.netSound].forEach(sound => {
         sound.preload = 'auto';
         sound.load();
       });
@@ -364,6 +406,7 @@ setAudioVolume(volume: number) {
   if (this.bounceSound) this.bounceSound.volume = volume;
   if (this.rimSound) this.rimSound.volume = volume;
   if (this.scoreSound) this.scoreSound.volume = volume;
+  if (this.netSound) this.netSound.volume = volume;
 }
   
 
@@ -388,6 +431,7 @@ setAudioVolume(volume: number) {
       this.playerState = 'player_2';
     }
     if (event.code === 'ArrowUp') {
+      if (this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) return;
       this.angleCharging = true;
       clearTimeout(this.angleResetTimeout);
     }
@@ -422,6 +466,7 @@ setAudioVolume(volume: number) {
       }, 1000);
     }
     if (event.code === 'ArrowUp') {
+      if (this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) return;
       this.angleCharging = false;
       this.angleResetTimeout = setTimeout(() => {
         this.angle = 45;
@@ -554,11 +599,16 @@ onCanvasClick(event: MouseEvent) {
   private drawDefender(canvasHeight: number) {
     const ctx = this.ctx;
     if (!ctx) return;
+    const computerAttacking = this.playWithComputer && this.currentTeam === 2;
+    const drawX = computerAttacking ? this.playerX : this.defenderX;
     const now = Date.now();
     const phase = (now - this.turnStartedAt) % 2800;
-    const jumping = this.isDefenderJumping(now);
-    const lift = jumping ? 35 + 22 * Math.max(0, Math.sin(Math.PI * (phase - 1100) / 650)) : 0;
-    const raised = now < this.defenderJumpUntil ? 1 : phase >= 900 && phase < 1100
+    const jumping = !computerAttacking && this.isDefenderJumping(now);
+    const windup = phase >= 900 && phase < 1100;
+    const landing = phase >= 1750 && phase < 1950;
+    const lift = jumping ? 35 + 22 * Math.max(0, Math.sin(Math.PI * (phase - 1100) / 650))
+      : windup ? -12 * (phase - 900) / 200 : landing ? -12 * (1950 - phase) / 200 : 0;
+    const raised = computerAttacking ? 0 : now < this.defenderJumpUntil ? 1 : phase >= 900 && phase < 1100
       ? (phase - 900) / 200 : phase >= 1750 && phase < 1950
         ? (1950 - phase) / 200 : this.isDefenderVulnerable(now) ? 1 : 0;
     const drawPose = (image: HTMLImageElement | null, opacity: number, yLift: number) => {
@@ -567,25 +617,25 @@ onCanvasClick(event: MouseEvent) {
       const height = image.height * 0.7;
       ctx.save();
       ctx.globalAlpha *= opacity;
-      if (this.hasPassedDefender && this.playerX > this.defenderX) {
-        ctx.translate(2 * this.defenderX + width, 0);
+      if (computerAttacking || (this.hasPassedDefender && this.playerX > this.defenderX)) {
+        ctx.translate(2 * drawX + width, 0);
         ctx.scale(-1, 1);
       }
-      ctx.drawImage(image, this.defenderX, canvasHeight - 10 - height - yLift, width, height);
+      ctx.drawImage(image, drawX, canvasHeight - 10 - height - yLift, width, height);
       ctx.restore();
     };
     const idle = this.defenderImages['idle'];
     const jump = this.defenderImages['jump'];
     if (raised > 0 && raised < 1 && idle?.naturalWidth && jump?.naturalWidth) {
-      drawPose(idle, 1 - raised, 0);
-      drawPose(jump, raised, 0);
+      drawPose(idle, 1 - raised, lift);
+      drawPose(jump, raised, lift);
     } else {
       drawPose(this.defenderImages[raised > 0 ? 'jump' : 'idle'], 1, lift);
     }
   }
 
   private checkDefenderBlock() {
-    if (!this.shotInProgress || this.shotBlocked || this.ballScored ||
+    if (this.computerFlight || !this.shotInProgress || this.shotBlocked || this.ballScored ||
         !this.isDefenderJumping() || this.ball.velX <= 0) return;
     const height = this.gameCanvas.nativeElement.height;
     if (this.ball.x + this.ball.radius < this.defenderX + 10 ||
@@ -627,12 +677,13 @@ onCanvasClick(event: MouseEvent) {
 
   stopMove(direction: -1 | 1, event?: PointerEvent) {
     event?.preventDefault();
+    if (this.playWithComputer && this.currentTeam === 2) return;
     if (this.movementDirection === direction) this.movementDirection = 0;
   }
 
   private updateMovement(seconds: number) {
-    if ((!this.movementDirection && !this.hasPassedDefender) || this.shotInProgress || this.showMatchEnd ||
-        (this.playWithComputer && this.currentTeam === 2)) return;
+    if (this.shotInProgress || this.showMatchEnd ||
+        (this.playWithComputer && this.currentTeam === 2 && !this.computerMoving)) return;
     let nextX = Math.max(this.startPlayerX,
       Math.min(this.basket.x - 180, this.playerX + this.movementDirection * 180 * seconds));
     const defenderGate = this.defenderX - 30;
@@ -643,6 +694,25 @@ onCanvasClick(event: MouseEvent) {
     if (nextX > defenderGate) this.hasPassedDefender = true;
     if (nextX !== this.playerX) this.hasMovedThisTurn = true;
     this.playerX = nextX;
+    if (this.playWithComputer && this.currentTeam === 1 && !this.charging &&
+        !this.hasPassedDefender && !this.isDefenderVulnerable() &&
+        this.playerX >= this.defenderX - 40 &&
+        this.ball.x >= this.defenderX + 12 && this.ball.x <= this.defenderX + 100 &&
+        this.ball.y >= this.gameCanvas.nativeElement.height - 110) {
+      this.currentTeam = 2;
+      this.angleCharging = false;
+      clearTimeout(this.angleResetTimeout);
+      this.playerX = this.defenderX;
+      this.defenderX = Math.max(this.startPlayerX, this.playerX - 70);
+      this.movementDirection = 0;
+      this.clearShotClock();
+      this.startShotClock();
+      const turn = this.turnSequence;
+      this.computerTurnTimer = setTimeout(() => {
+        if (turn === this.turnSequence && this.currentTeam === 2 && !this.shotInProgress) this.computerShoots();
+      }, 1000);
+      return;
+    }
     if (this.hasPassedDefender) {
       const target = Math.max(140, this.playerX - 65);
       this.defenderX += Math.sign(target - this.defenderX) *
@@ -650,8 +720,9 @@ onCanvasClick(event: MouseEvent) {
     }
   }
 
-  shoot() {
-    if (this.shotInProgress || this.showMatchEnd) {
+  shoot(fromComputer = false) {
+    if (this.shotInProgress || this.showMatchEnd ||
+        (this.playWithComputer && this.currentTeam === 2 && !fromComputer)) {
       console.log('Cannot shoot again during the same turn.');
       return;
     }
@@ -661,6 +732,10 @@ onCanvasClick(event: MouseEvent) {
     }
     this.clearShotClock();
     this.pointsScored = 0;
+    // Release quality is fixed when the human lets go; physics still decides if it scores.
+    this.cleanRelease = !fromComputer && this.chargePower >= 27.5 && this.chargePower <= 27.9 &&
+      this.angle >= 64.5 && this.angle <= 65.5;
+    this.lastShotClean = false;
     this.shotPoints = this.availablePoints;
     this.startShotTimer();
     this.ball.velX = this.chargePower * Math.cos(this.angle * Math.PI / 180);
@@ -674,6 +749,7 @@ onCanvasClick(event: MouseEvent) {
   }
 
   checkBasket() {
+    if (this.computerFlight) return;
     const basketLeft = this.basket.x - this.basket.width / 2;
     const basketRight = this.basket.x + this.basket.width / 2;
     const basketTop = this.basket.y - this.basket.height / 2 - 16;
@@ -702,10 +778,17 @@ onCanvasClick(event: MouseEvent) {
         this.pointsScored = this.shotPoints;
         this.addPoints(this.shotPoints);
         this.ballScored = true;
+        this.lastShotClean = this.cleanRelease && Math.abs(this.ball.x - this.basket.x) <= 16;
+        const streakIndex = this.currentTeam - 1;
+        this.cleanStreaks[streakIndex] = this.lastShotClean ? this.cleanStreaks[streakIndex] + 1 : 0;
+        this.bestCleanStreaks[streakIndex] = Math.max(this.bestCleanStreaks[streakIndex], this.cleanStreaks[streakIndex]);
         if (this.shotTimer) clearTimeout(this.shotTimer);
         this.shotTimer = null;
         if (this.scoreSound) {
           this.playSound(this.scoreSound);
+        }
+        if (this.netSound) {
+          this.playSound(this.netSound);
         }
         this.displayScoreText = true;
         setTimeout(() => {
@@ -713,7 +796,8 @@ onCanvasClick(event: MouseEvent) {
         }, 1500);
         this.ball.velX = 0;
         this.ball.velY = 0;
-        this.startShaking();
+        this.scoreFallStartedAt = Date.now();
+        this.scoreFallFromY = this.ball.y;
         this.startFlashingScore();
         const turn = this.turnSequence;
         setTimeout(() => {
@@ -828,11 +912,27 @@ onCanvasClick(event: MouseEvent) {
   nextTurn(force = false) {
     if (!force && this.ball.x === this.initialBallPosition.x) return;
     this.turnSequence++;
+    if (this.computerTurnTimer) clearTimeout(this.computerTurnTimer);
+    this.computerTurnTimer = null;
+    if (this.computerReleaseTimer) clearTimeout(this.computerReleaseTimer);
+    this.computerReleaseTimer = null;
+    if (this.computerResultTimer) clearTimeout(this.computerResultTimer);
+    this.computerResultTimer = null;
+    if (this.computerPoseTimer) clearTimeout(this.computerPoseTimer);
+    this.computerPoseTimer = null;
+    if (this.computerFlight) this.displayScoreText = false;
+    this.computerFlight = null;
+    this.computerMoving = false;
     this.clearShotClock();
+    this.scoreFallStartedAt = null;
+    this.netSwayStartedAt = null;
     if (this.shotTimer) {
       clearTimeout(this.shotTimer);
       this.shotTimer = null;
     }
+    if (!this.lastShotClean) this.cleanStreaks[this.currentTeam - 1] = 0;
+    this.lastShotClean = false;
+    this.cleanRelease = false;
     this.shotCount += 1;
     if (this.shotCount >= 20) {
       const player = this.currentTeam === 1 ? this.team1Players[this.currentPlayerIndex] : this.team2Players[this.currentPlayerIndex];
@@ -844,16 +944,15 @@ onCanvasClick(event: MouseEvent) {
 
     this.resetBallForNextShot(force);
     this.resetAngle();
-    if (this.currentTeam === 1) {
-      this.currentTeam = 2;
+    this.currentTeam = this.shotCount % 2 === 1 ? 2 : 1;
+    if (this.currentTeam === 2) {
       if (this.playWithComputer) {
         const turn = this.turnSequence;
-        setTimeout(() => {
+        this.computerTurnTimer = setTimeout(() => {
           if (turn === this.turnSequence && !this.shotInProgress) this.computerShoots();
         }, 1000);
       }
     } else {
-      this.currentTeam = 1;
       this.currentPlayerIndex = (this.currentPlayerIndex + 1) % 5;
     }
     this.startShotClock();
@@ -921,6 +1020,10 @@ onCanvasClick(event: MouseEvent) {
     this.shotInProgress = false; // Reset the shot in progress flag
     this.charging = false;
     this.shotBlocked = false;
+    this.computerFlight = null;
+    this.computerMoving = false;
+    this.scoreFallStartedAt = null;
+    this.netSwayStartedAt = null;
     this.startShotClock();
   }
 
@@ -1123,6 +1226,18 @@ onCanvasClick(event: MouseEvent) {
     } else if (!this.shotInProgress) {
       this.ball.x = idleDribblePosition.x;
       this.ball.y = idleDribblePosition.y;
+    } else if (this.ballScored && this.scoreFallStartedAt !== null) {
+      const progress = Math.min(1, (Date.now() - this.scoreFallStartedAt) / 400);
+      this.ball.y = this.scoreFallFromY + 175 * progress;
+      if (this.ball.y - this.ball.radius > this.basket.y + 110 && this.netSwayStartedAt === null) {
+        this.netSwayStartedAt = Date.now();
+      }
+    } else if (this.computerFlight) {
+      const progress = Math.min(1, (Date.now() - this.computerFlight.startedAt) / 1200);
+      const destinationX = this.computerFlight.made ? this.basket.x : this.basket.x - 150;
+      this.ball.x = this.computerFlight.x + (destinationX - this.computerFlight.x) * progress;
+      this.ball.y = this.computerFlight.y + (this.basket.y - this.computerFlight.y) * progress
+        - 190 * 4 * progress * (1 - progress);
     } else {
       this.ball.x += this.ball.velX * elapsed * 60;
       this.ball.y += this.ball.velY * elapsed * 60;
@@ -1178,14 +1293,14 @@ onCanvasClick(event: MouseEvent) {
         this.playSound(this.bounceSound);
       }
     }
-    if (this.ball.x - this.ball.radius > canvasWidth) {
+    if (this.ball.x - this.ball.radius > canvasWidth && !this.computerFlight) {
       console.log('Ball exited right side of canvas');
       this.nextTurn();
     }
 
     this.checkDefenderBlock();
     if (!this.shotBlocked) this.checkBasket();
-    this.checkCollisionWithRim();
+    if (!this.computerFlight && !this.ballScored) this.checkCollisionWithRim();
 
     this.ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
@@ -1224,7 +1339,18 @@ onCanvasClick(event: MouseEvent) {
       const playerWidth = playerImage.width * 0.7;
       const playerHeight = playerImage.height * 0.7;
       const idlePose = this.getIdlePlayerPose(canvasHeight, timestamp, playerWidth, playerHeight);
-      this.ctx.drawImage(playerImage, idlePose.x, idlePose.y, idlePose.width, idlePose.height);
+      const running = this.movementDirection !== 0 && !this.charging && !this.shotInProgress &&
+        this.playerState === 'player_4' && !(this.playWithComputer && this.currentTeam === 2);
+      const runner = this.runImages[Math.floor(timestamp / 120) % this.runImages.length];
+      const pose = running && runner?.naturalWidth ? runner : playerImage;
+      const drawX = this.playWithComputer && this.currentTeam === 2 ? this.defenderX : idlePose.x;
+      this.ctx.save();
+      if (running && this.movementDirection === -1) {
+        this.ctx.translate(2 * drawX + idlePose.width, 0);
+        this.ctx.scale(-1, 1);
+      }
+      this.ctx.drawImage(pose, drawX, idlePose.y, idlePose.width, idlePose.height);
+      this.ctx.restore();
     }
     this.drawDefender(canvasHeight);
 
@@ -1236,7 +1362,26 @@ onCanvasClick(event: MouseEvent) {
 
     // Draw the foreground basket image (basket_down) positioned to match basket_up
     this.ctx.globalAlpha = 1;
-    this.ctx.drawImage(this.mockBasketDownImage, this.basket.x - 1 - basketUpWidth / 2, this.basket.y + 9, basketDownWidth * 1.7, basketUpHeight * 2.8);
+    const netX = this.basket.x - 1 - basketUpWidth / 2;
+    const netY = this.basket.y + 9;
+    const netWidth = basketDownWidth * 1.7;
+    const netHeight = basketUpHeight * 2.8;
+    if (this.mockBasketStaticImage?.naturalWidth && this.mockNetSwayImage?.naturalWidth) {
+      this.ctx.drawImage(this.mockBasketStaticImage, netX, netY, netWidth, netHeight);
+      const net = this.mockNetSwayImage;
+      const elapsedSway = this.netSwayStartedAt === null ? 0 : Date.now() - this.netSwayStartedAt;
+      const envelope = this.netSwayStartedAt === null ? 0 : Math.max(0, 1 - elapsedSway / 750);
+      const strips = 16;
+      for (let strip = 0; strip < strips; strip++) {
+        const top = Math.floor(strip * net.height / strips);
+        const bottom = Math.floor((strip + 1) * net.height / strips);
+        const sway = envelope * Math.sin(elapsedSway / 100 - strip / 5) * 9 * (strip + 1) / strips;
+        this.ctx.drawImage(net, 0, top, net.width, bottom - top,
+          netX + sway, netY + top * netHeight / net.height, netWidth, (bottom - top) * netHeight / net.height);
+      }
+    } else {
+      this.ctx.drawImage(this.mockBasketDownImage, netX, netY, netWidth, netHeight);
+    }
     this.ctx.globalAlpha = 1;
 
     this.ctx.globalAlpha = 0;
@@ -1306,11 +1451,14 @@ onCanvasClick(event: MouseEvent) {
     }
 
     if (this.displayScoreText) {
-      this.ctx.fillStyle = 'red';
+      this.ctx.fillStyle = this.lastShotClean ? '#FFD700' : 'red';
       const canvas5procent = canvasWidth*0.03;
       this.ctx.font = `bold ${canvas5procent}px Acme`;
       this.ctx.textAlign = 'center';
       this.ctx.fillText(`SCORE ${this.pointsScored} POINTS!`, canvasWidth / 2, canvasHeight / 2);
+      if (this.lastShotClean) {
+        this.ctx.fillText(`CLEAN SHOT ×${this.cleanStreak}!`, canvasWidth / 2, canvasHeight / 2 + canvas5procent * 1.3);
+      }
     }
 
     // Display current team, player, and round
@@ -1429,6 +1577,7 @@ onCanvasClick(event: MouseEvent) {
     if (event) {
       event.preventDefault();
     }
+    if (this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) return;
     this.angleCharging = true;
     clearTimeout(this.angleResetTimeout);
   }
@@ -1437,6 +1586,7 @@ onCanvasClick(event: MouseEvent) {
     if (event) {
       event.preventDefault();
     }
+    if (this.showMatchEnd || (this.playWithComputer && this.currentTeam === 2)) return;
     this.angleCharging = false;
     this.angleResetTimeout = setTimeout(() => {
       this.angle = 45;
@@ -1479,6 +1629,10 @@ onCanvasClick(event: MouseEvent) {
     if (this.scoreSound) {
       this.scoreSound.pause();
       this.scoreSound.currentTime = 0;
+    }
+    if (this.netSound) {
+      this.netSound.pause();
+      this.netSound.currentTime = 0;
     }
     this.activeSoundEffects.forEach(sound => {
       sound.pause();
@@ -1590,29 +1744,57 @@ onCanvasClick(event: MouseEvent) {
   private computerShoots() {
     if (this.currentTeam !== 2 || this.shotInProgress || this.showMatchEnd) return;
     const turn = this.turnSequence;
-    const difficultyParams = {
-      easy: { minPower: 0.2, maxPower: 1.0, minAngle: 45, maxAngle: 85 },
-      medium: { minPower: 0.5, maxPower: 0.9, minAngle: 55, maxAngle: 85 },
-      hard: { minPower: 0.95, maxPower: 1.0, minAngle: 60, maxAngle: 80 }
-    };
-
-    const params = difficultyParams[this.difficulty];
-    const randomPower = Math.random() * (params.maxPower - params.minPower) + params.minPower;
-    const randomAngle = Math.random() * (params.maxAngle - params.minAngle) + params.minAngle;
-
-    this.chargePower = randomPower * this.maxChargePower;
-    this.angle = randomAngle;
-
-    setTimeout(() => {
-      if (turn !== this.turnSequence || this.currentTeam !== 2 || this.shotInProgress) return;
-      this.shoot();
+    if (this.computerReleaseTimer) return;
+    this.computerMoving = true;
+    this.movementDirection = 1;
+    this.computerReleaseTimer = setTimeout(() => {
+      this.computerReleaseTimer = null;
+      if (turn !== this.turnSequence || this.currentTeam !== 2 || this.shotInProgress || this.showMatchEnd) return;
+      this.updateMovement(1); // The computer attempts to pass the defender before releasing.
+      this.computerMoving = false;
+      this.movementDirection = 0;
+      this.chargePower = 20;
+      this.angle = 45;
+      const release = this.getChargingBallPosition(this.gameCanvas.nativeElement.height);
+      this.ball.x = release.x;
+      this.ball.y = release.y;
+      this.shoot(true);
+      if (!this.shotInProgress) return;
+      this.ball.velX = 0;
+      this.ball.velY = 0;
+      this.computerFlight = { x: this.ball.x, y: this.ball.y, startedAt: Date.now(), made: Math.random() < 0.4 };
       if (this.swooshSound) {
         this.playSound(this.swooshSound);
       }
       this.playerState = 'player_3';
-      setTimeout(() => {
+      this.computerPoseTimer = setTimeout(() => {
+        this.computerPoseTimer = null;
         if (turn === this.turnSequence) this.playerState = 'player_4';
       }, 1000);
+      this.computerResultTimer = setTimeout(() => {
+        this.computerResultTimer = null;
+        if (turn !== this.turnSequence || !this.computerFlight || !this.shotInProgress) return;
+        if (this.computerFlight.made) {
+          this.pointsScored = this.shotPoints;
+          this.addPoints(this.shotPoints);
+          this.ballScored = true;
+          this.scoreFallStartedAt = Date.now();
+          this.scoreFallFromY = this.basket.y;
+          this.ball.x = this.basket.x;
+          if (this.scoreSound) this.playSound(this.scoreSound);
+          if (this.netSound) this.playSound(this.netSound);
+          this.displayScoreText = true;
+          setTimeout(() => {
+            if (turn === this.turnSequence) this.displayScoreText = false;
+          }, 1500);
+        }
+        if (this.shotTimer) clearTimeout(this.shotTimer);
+        this.shotTimer = null;
+        const scoreAnimationMs = this.computerFlight.made ? 850 : 350;
+        this.computerResultTimer = setTimeout(() => {
+          if (turn === this.turnSequence) this.nextTurn(true);
+        }, scoreAnimationMs);
+      }, 1200);
     }, 1000); // Add delay to simulate computer's shot preparation
   }
 

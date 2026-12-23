@@ -160,6 +160,9 @@
         <div class="match-award-meta">{{ matchBestAccuracy?.name || 'No player' }}</div>
       </div>
     </div>
+    <div class="clean-streak-highlight" *ngIf="matchCleanStreak as streak">
+      Best clean streak: {{ streak.name }} — {{ streak.count }}
+    </div>
 
     <button class="go-summary-btn" (click)="endGame()">Go to Summary</button>
   </div>
