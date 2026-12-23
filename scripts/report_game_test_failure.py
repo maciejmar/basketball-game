@@ -12,15 +12,33 @@ def summarize(log: str, allowed_names: set[str]) -> list[str]:
 
     for raw in log.splitlines():
         line = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw).strip()
-        if re.match(r'^Chrome Headless [0-9.]+ \([^)]+\): Executed \d+ of \d+ DISCONNECTED(?:\s|$)', line):
+        if re.match(r'^Chrome Headless [0-9.]+ \([^)]+\): Executed \d+ of \d+(?: \(\d+ FAILED\))? DISCONNECTED(?:\s|$)', line):
             if 'Chrome disconnected' not in details:
                 details.append('Chrome disconnected')
+        if re.match(r'^Chrome Headless [0-9.]+ \([^)]+\): Executed \d+ of \d+ \([1-9]\d* FAILED\)(?:\s|$)', line):
+            if 'test assertions failed' not in details:
+                details.append('test assertions failed')
+        if re.match(r'^Error: Cannot find module(?:\s|$)', line):
+            if 'test runner setup failed' not in details:
+                details.append('test runner setup failed')
+        if re.match(r'^\d{2} \d{2} \d{4} [\d:.]+:ERROR \[launcher\]: Cannot start Chrome(?:\s|$)', line):
+            if 'Chrome failed to launch' not in details:
+                details.append('Chrome failed to launch')
         match = re.fullmatch(r'Chrome Headless [0-9.]+ \([^)]+\) (.+) FAILED', line)
         if match and match.group(1) in safe_names and match.group(1) not in details:
             details.append(match.group(1))
 
     if not details:
-        details.append('no safe diagnostic available')
+        if re.search(r'Chrome Headless [0-9.]+ \([^)]+\): Executed \d+ of \d+', log):
+            details.append('test runner stopped after test progress')
+        elif re.search(r'INFO \[Chrome Headless [0-9.]+ \([^)]+\)\]: Connected on socket', log):
+            details.append('test runner stopped after Chrome connected')
+        elif 'Browser application bundle generation complete.' in log:
+            details.append('test runner stopped before Chrome connected')
+        elif 'Killed' in log.splitlines():
+            details.append('test runner process was killed')
+        else:
+            details.append('no safe diagnostic available')
     return ['::error::Game tests failed: ' + detail for detail in details[:8]]
 
 

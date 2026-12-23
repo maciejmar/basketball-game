@@ -21,6 +21,42 @@ class GameTestFailureSummaryTests(unittest.TestCase):
         self.assertIn('::error::Game tests failed: Chrome disconnected', lines)
         self.assertNotIn('private-value', '\n'.join(lines))
 
+    def test_reports_a_disconnect_with_failure_count_without_echoing_assertions(self):
+        log = ('Chrome Headless 156.0.0.0 (Linux 0.0.0): Executed 21 of 62 (1 FAILED) DISCONNECTED\n'
+               'Expected secret-value-123 to equal something else.\n')
+        self.assertIn('::error::Game tests failed: Chrome disconnected', summarize(log, set()))
+        self.assertNotIn('secret-value-123', '\n'.join(summarize(log, set())))
+
+    def test_reports_a_failed_count_when_test_name_cannot_be_allowlisted(self):
+        log = ('Chrome Headless 156.0.0.0 (Linux 0.0.0) a test with private-value FAILED\n'
+               'Chrome Headless 156.0.0.0 (Linux 0.0.0): Executed 62 of 62 (1 FAILED)\n')
+        self.assertIn('::error::Game tests failed: test assertions failed', summarize(log, set()))
+        self.assertNotIn('private-value', '\n'.join(summarize(log, set())))
+
+    def test_reports_test_runner_setup_errors_without_echoing_module_paths(self):
+        lines = summarize('Error: Cannot find module /secret/path\n', set())
+        self.assertIn('::error::Game tests failed: test runner setup failed', lines)
+        self.assertNotIn('/secret/path', '\n'.join(lines))
+
+    def test_classifies_a_chrome_launch_failure_without_echoing_private_details(self):
+        log = '23 12 2026 06:53:51.201:ERROR [launcher]: Cannot start Chrome\nprivate-value\n'
+        self.assertIn('::error::Game tests failed: Chrome failed to launch', summarize(log, set()))
+        self.assertNotIn('private-value', '\n'.join(summarize(log, set())))
+
+    def test_classifies_a_failure_after_test_execution_started(self):
+        log = ('INFO [Chrome Headless 156.0.0.0 (Linux 0.0.0)]: Connected on socket private-value\n'
+               'Chrome Headless 156.0.0.0 (Linux 0.0.0): Executed 12 of 62 SUCCESS\n')
+        self.assertIn('::error::Game tests failed: test runner stopped after test progress',
+                      summarize(log, set()))
+        self.assertNotIn('private-value', '\n'.join(summarize(log, set())))
+
+    def test_classifies_a_failure_after_bundle_generation_before_chrome_connects(self):
+        log = ('Browser application bundle generation complete.\n'
+               'INFO [launcher]: Starting browser ChromeHeadless\nprivate-value\n')
+        self.assertIn('::error::Game tests failed: test runner stopped before Chrome connected',
+                      summarize(log, set()))
+        self.assertNotIn('private-value', '\n'.join(summarize(log, set())))
+
     def test_rejects_control_characters_in_allowlisted_test_names(self):
         name = 'GameComponent malicious\x1b[31m name'
         log = 'Chrome Headless 156.0.0.0 (Linux 0.0.0) ' + name + ' FAILED'
